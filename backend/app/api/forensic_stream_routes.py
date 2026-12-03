@@ -61,7 +61,7 @@ async def analyze_audio_endpoint(
     known_contact: bool = Form(True),
     claimed_identity: Optional[str] = Form(None),
     caller_id: Optional[str] = Form(None),
-    model_mode: str = Form("both")
+    model_mode: str = Form("acoustic_only")
 ):
     contents = await file.read()
     if len(contents) < 512:
@@ -108,13 +108,19 @@ async def live_call_websocket(websocket: WebSocket, call_id: str):
                 frame = forensic_stream_service.process_stream_chunk(call_id, samples, sr=sr)
                 if frame is not None:
                     await websocket.send_json(frame)
-                    if frame.get("threat_tier") == "CRITICAL" or frame.get("voice_swap"):
+                    ctx_risk = frame.get("context_detection_risk", 0)
+                    if frame.get("threat_tier") == "CRITICAL" or frame.get("voice_swap") or ctx_risk >= 65.0:
+                        reason = (
+                            f"Suspicious spoken words & fraud context detected ({ctx_risk}% Context Risk)."
+                            if ctx_risk >= 65.0 and frame.get("voice_detection_risk", 0) < 60.0
+                            else "Mid-call voice swap, synthetic voice, or suspicious conversational threat detected."
+                        )
                         await websocket.send_json({
                             "event": "SECURITY_ALERT",
                             "call_id": call_id,
-                            "tier": "CRITICAL",
+                            "tier": "CRITICAL" if frame.get("threat_tier") == "CRITICAL" else "WARN",
                             "recommendation": frame.get("action", "FREEZE_TRANSACTION"),
-                            "reason": "Mid-call voice swap, VIP impersonation mismatch, or high synthetic probability."
+                            "reason": reason
                         })
 
             elif "text" in msg and msg["text"]:

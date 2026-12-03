@@ -95,25 +95,26 @@ class ForensicRiskEngine:
             ctx_risk += 15.0
 
         sem_threat = float(sp_llm.get("semantic_threat_score", 0.0))
-        if sem_threat > 0.0:
-            ctx_risk += sem_threat * 0.40
+        context_enabled = bool(sp_llm.get("enabled", sem_threat > 0.0))
         if sp_llm.get("impersonation_claim_detected", False):
             ctx_risk += 35.0
             is_impersonation = True
 
-        s_context = float(np.clip(ctx_risk, 0.0, 100.0))
+        combined_ctx = ctx_risk + (0.40 * sem_threat if sem_threat > 0 else 0.0)
+        s_context = float(np.clip(max(sem_threat, combined_ctx), 0.0, 100.0))
 
         # Voice Detection Risk (Acoustic + Prosody + Speaker)
         v_sub = (0.50 * s_model) + (0.20 * s_prosody) + (0.15 * s_speaker)
-        voice_risk = float(np.clip(v_sub / 0.85, 0.0, 100.0))
+        v_denom = 0.85 if (spk.get("claimed_vip") or is_swap or is_impersonation) else 0.70
+        voice_risk = float(np.clip(v_sub / v_denom, 0.0, 100.0))
         if is_swap or is_impersonation:
             voice_risk = max(voice_risk, 75.0)
 
         # Context & Conversational Threat Risk
-        context_risk = float(np.clip(s_context, 0.0, 100.0))
+        context_risk = float(np.clip(s_context, 0.0, 100.0)) if (context_enabled or ctx_risk > 0.0) else 0.0
 
-        # Model Mode Switch: 'both' / 'dual_fusion' (default), 'acoustic_only', 'context_llm_only'
-        mode = str(ctx.get("model_mode", ctx.get("analysis_mode", "both"))).lower()
+        # Model Mode Switch: 'acoustic_only' (Voice Default), 'both' (Voice + Context), 'context_llm_only'
+        mode = str(ctx.get("model_mode", ctx.get("analysis_mode", "acoustic_only"))).lower()
         if mode in ("acoustic", "voice", "acoustic_only"):
             raw_composite = voice_risk
             active_mode = "acoustic_only"
@@ -121,7 +122,14 @@ class ForensicRiskEngine:
             raw_composite = context_risk
             active_mode = "context_llm_only"
         else:
-            raw_composite = (0.50 * s_model) + (0.20 * s_prosody) + (0.15 * s_speaker) + (0.15 * s_context)
+            weighted = (0.50 * s_model) + (0.20 * s_prosody) + (0.15 * s_speaker) + (0.15 * context_risk)
+            # Ensure neither severe voice deepfake nor severe spoken scam text is masked
+            threat_floor = max(
+                0.50 * voice_risk + 0.50 * context_risk,
+                0.90 * voice_risk if voice_risk >= 70.0 else 0.0,
+                0.88 * context_risk if context_risk >= 70.0 else (0.85 * context_risk if context_risk >= 40.0 else 0.0)
+            )
+            raw_composite = max(weighted, threat_floor)
             if is_swap or is_impersonation:
                 raw_composite = max(raw_composite, 75.0)
             active_mode = "dual_fusion"

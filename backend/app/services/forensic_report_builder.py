@@ -20,14 +20,18 @@ def build_and_save_report(
 ) -> Dict[str, Any]:
     """Assembles and persists complete forensic report."""
     final_risk = agg["final_risk_score"]
-    # Escalate if speech intent exhibits high social engineering threat
-    if speech_intent.get("semantic_threat_score", 0) >= 60.0 or speech_intent.get("impersonation_claim_detected"):
-        final_risk = max(final_risk, speech_intent.get("semantic_threat_score", 75.0))
+    tier = agg["final_threat_tier"]
+    action = agg["action_recommendation"]
+    ctx_enabled = bool(speech_intent.get("enabled", False))
+    if ctx_enabled and (speech_intent.get("semantic_threat_score", 0) >= 60.0 or speech_intent.get("impersonation_claim_detected")):
+        final_risk = max(final_risk, round(0.88 * float(speech_intent.get("semantic_threat_score", 75.0)), 1))
         tier = "CRITICAL" if final_risk >= 70.0 else "WARN"
         action = "FREEZE_TRANSACTION" if final_risk >= 70.0 else "REQUEST_CALLBACK"
-    else:
-        tier = agg["final_threat_tier"]
-        action = agg["action_recommendation"]
+
+    voice_risk = agg.get("voice_detection_risk", final_risk)
+    context_risk = float(speech_intent.get("semantic_threat_score", 0.0)) if ctx_enabled else 0.0
+    if ctx_enabled and agg.get("context_detection_risk", 0.0) > context_risk:
+        context_risk = agg["context_detection_risk"]
 
     report = {
         "analysis_id": analysis_id,
@@ -41,9 +45,9 @@ def build_and_save_report(
         "threat_tier": tier,
         "is_synthetic": bool(final_risk >= 50.0),
         "action_recommendation": action,
-        "analysis_mode": (context or {}).get("model_mode", "dual_fusion"),
-        "voice_detection_risk": agg.get("voice_detection_risk", final_risk),
-        "context_detection_risk": agg.get("context_detection_risk", speech_intent.get("semantic_threat_score", 15.0)),
+        "analysis_mode": (context or {}).get("model_mode", "acoustic_only"),
+        "voice_detection_risk": round(float(voice_risk), 1),
+        "context_detection_risk": round(float(context_risk), 1),
         "overall_spoof_prob": agg["overall_spoof_prob"],
         "spoof_probability": agg["overall_spoof_prob"],
         "segments_count": len(segments),

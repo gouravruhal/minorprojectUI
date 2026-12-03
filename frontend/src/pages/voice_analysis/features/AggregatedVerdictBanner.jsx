@@ -10,10 +10,13 @@ export function AggregatedVerdictBanner({ result }) {
   const action = result.action_recommendation || (tier === 'CRITICAL' ? 'TERMINATE_CALL / STEP_UP_AUTHENTICATION' : 'ALLOW_CALL / STANDARD_MONITORING');
   const peak = result.peak_segment;
   const biometrics = result.speaker_verification;
+  const speech = result.speech_text_analysis;
+  const voiceRisk = result.voice_detection_risk;
+  const contextRisk = result.context_detection_risk;
 
-  const isCritical = tier === 'CRITICAL' || risk >= 75;
-  const isHigh = tier === 'HIGH' || (risk >= 50 && risk < 75);
-  const isElevated = tier === 'ELEVATED' || (risk >= 30 && risk < 50);
+  const isCritical = tier === 'CRITICAL' || risk >= 70;
+  const isHigh = tier === 'WARN' || tier === 'HIGH' || (risk >= 40 && risk < 70);
+  const isElevated = tier === 'ELEVATED' || (risk >= 30 && risk < 40);
 
   const getTierBadgeClass = () => {
     if (isCritical) return 'tier-critical';
@@ -21,6 +24,10 @@ export function AggregatedVerdictBanner({ result }) {
     if (isElevated) return 'tier-elevated';
     return 'tier-low';
   };
+
+  const plainVerdict = (speech?.enabled && (contextRisk ?? 0) >= 65 && (voiceRisk ?? 0) < 55)
+    ? 'Suspicious Spoken Words / Fraud Context Detected'
+    : (isCritical ? 'High-Risk AI Voice / Fraud Alert Detected' : isHigh ? 'Caution: Moderate Risk Detected' : 'Safe: Verified Human Voice');
 
   return (
     <div className={`aggregated-banner-card card animate-fade-in ${getTierBadgeClass()}`}>
@@ -36,10 +43,8 @@ export function AggregatedVerdictBanner({ result }) {
             )}
           </div>
           <div>
-            <div className="banner-eyebrow">HYBRID MULTI-SEGMENT VERDICT (0.55·MAX + 0.30·TOP3 + 0.15·MEAN)</div>
-            <h3 className="banner-title">
-              {result.label || (isCritical ? 'Critical Impersonation Attack Detected' : 'Likely Human Speech')}
-            </h3>
+            <div className="banner-eyebrow">UNIFIED RISK &amp; ALERT VERDICT</div>
+            <h3 className="banner-title">{plainVerdict}</h3>
           </div>
         </div>
 

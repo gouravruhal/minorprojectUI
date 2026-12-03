@@ -3,10 +3,8 @@ import { RefreshCw, Radio, CheckCircle, Database, Play, Square } from 'lucide-re
 import { useMicrophoneStream } from './features/useMicrophoneStream';
 import { CallPlaybackSimulator } from '../../core/audio/callPlaybackSimulator';
 import { MicLiveWaveform } from './features/MicLiveWaveform';
-import { MicRiskMeter } from './features/MicRiskMeter';
 import { MicTelemetryLogs } from './features/MicTelemetryLogs';
 import { MicSessionTimelineChart } from './features/MicSessionTimelineChart';
-import { MicContextMetadataPanel } from './features/MicContextMetadataPanel';
 import { MicAutomatedResponseBanner } from './features/MicAutomatedResponseBanner';
 import { MicStreamingSourceSelector } from './features/MicStreamingSourceSelector';
 import { MicSecurityAlertModal } from './features/MicSecurityAlertModal';
@@ -18,7 +16,7 @@ import './MicrophoneAnalysisPage.css';
 export function MicrophoneAnalysisPage() {
   const [streamMode, setStreamMode] = useState('mic');
   const [contextConfig, setContextConfig] = useState({
-    routeType: 'cellular', transactionAmount: 0, knownContact: true, claimedIdentity: '', modelMode: 'both'
+    routeType: 'cellular', transactionAmount: 0, knownContact: true, claimedIdentity: '', modelMode: 'acoustic_only'
   });
 
   const {
@@ -33,7 +31,7 @@ export function MicrophoneAnalysisPage() {
     reader.onload = (e) => {
       const ws = initWsClient();
       simulatorRef.current = new CallPlaybackSimulator({
-        onAudioLevel: () => {}, onProgress: () => {},
+        onAudioLevel: (lvl) => {}, onProgress: () => {},
         onComplete: () => handleStop(), wsClient: ws
       });
       simulatorRef.current.startSimulation(e.target.result, isMuted);
@@ -47,13 +45,13 @@ export function MicrophoneAnalysisPage() {
       <header className="mic-page-header card clay-card">
         <div className="mic-header-left">
           <div className="header-badge-row">
-            <span className="badge badge-accent flex-center gap-1"><Radio size={12} /><span>WS SLIDING STREAM</span></span>
-            <span className="badge badge-neutral">2000ms WebSocket Slices</span>
-            <span className="badge badge-safe">Zero-Disk RAM Ingestion</span>
+            <span className="badge badge-accent flex-center gap-1"><Radio size={12} /><span>LIVE AUDIO STREAM</span></span>
+            <span className="badge badge-neutral">Audio-Only Input</span>
+            <span className="badge badge-safe">Zero-Disk RAM Processing</span>
           </div>
-          <h2 className="mic-title">Real-Time Voice Clone Detection</h2>
+          <h2 className="mic-title">Live Microphone & Call Analysis</h2>
           <p className="mic-subtitle">
-            Bidirectional WebSocket audio streaming with 2-second sliding windows, multi-layer DSP feature extraction, and automated incident response triggers.
+            Stream your live microphone or play a call recording. Default mode detects AI voice clones; switch to Voice + Context Analysis to also scan spoken words for suspicious threats and alerts.
           </p>
         </div>
         <div className="mic-header-controls">
@@ -77,8 +75,8 @@ export function MicrophoneAnalysisPage() {
         <div className="session-saved-banner card clay-card animate-fade-in">
           <div className="flex-center gap-2"><CheckCircle size={18} className="text-safe" />
             <div>
-              <span className="font-bold text-sm text-main">Unified Session Persisted to History</span>
-              <div className="mono-metric text-xs text-dim">ID: {savedNotice.id} • Risk: {savedNotice.risk}% ({savedNotice.tier})</div>
+              <span className="font-bold text-sm text-main">Session Saved to History</span>
+              <div className="mono-metric text-xs text-dim">ID: {savedNotice.id} • Overall Risk: {savedNotice.risk}% ({savedNotice.tier})</div>
             </div>
           </div>
           <span className="badge badge-safe flex-center gap-1"><Database size={12} /><span>SQLite Synced</span></span>
@@ -86,7 +84,7 @@ export function MicrophoneAnalysisPage() {
       )}
 
       <ModelAnalysisSelector
-        selectedMode={contextConfig.modelMode || 'both'}
+        selectedMode={contextConfig.modelMode || 'acoustic_only'}
         onSelectMode={(mode) => setContextConfig((prev) => ({ ...prev, modelMode: mode }))}
         disabled={false}
       />
@@ -99,19 +97,13 @@ export function MicrophoneAnalysisPage() {
         isStreaming={isStreaming} playbackProgress={playbackProgress}
       />
 
-      <MicContextMetadataPanel context={contextConfig} onChangeContext={setContextConfig} isStreaming={isStreaming} />
       <MicAutomatedResponseBanner latestResult={latestResult} isStreaming={isStreaming} />
 
-      <div className="mic-grid-top">
-        <MicLiveWaveform isStreaming={isStreaming} audioLevel={audioLevel} currentChunk={currentChunk} />
-        <MicRiskMeter latestResult={latestResult} isStreaming={isStreaming} />
-      </div>
-
       <DualRiskMeterPanel
-        voiceRisk={latestResult?.voiceDetectionRisk || latestResult?.voice_detection_risk}
-        contextRisk={latestResult?.contextDetectionRisk || latestResult?.context_detection_risk}
-        compositeRisk={latestResult?.riskScore || latestResult?.risk_score}
-        threatTier={latestResult?.threatTier || latestResult?.threat_tier}
+        voiceRisk={latestResult ? (latestResult.voiceDetectionRisk ?? latestResult.voice_detection_risk) : null}
+        contextRisk={latestResult ? (latestResult.contextDetectionRisk ?? latestResult.context_detection_risk) : null}
+        compositeRisk={latestResult ? (latestResult.riskScore ?? latestResult.risk_score) : null}
+        threatTier={latestResult ? (latestResult.threatTier ?? latestResult.threat_tier) : 'STANDBY'}
         action={latestResult?.action}
         analysisMode={latestResult?.analysisMode || contextConfig.modelMode}
         speechAnalysis={latestResult?.speech_text_analysis || latestResult?.speechTextAnalysis}
@@ -120,10 +112,15 @@ export function MicrophoneAnalysisPage() {
 
       <SpeechTranscriptPanel
         speechAnalysis={latestResult?.speech_text_analysis || latestResult?.speechTextAnalysis}
+        modelMode={contextConfig.modelMode}
         isStreaming={isStreaming}
       />
 
-      <MicSessionTimelineChart logs={logs} isStreaming={isStreaming} durationSec={elapsedSec} />
+      <div className="mic-grid-top">
+        <MicLiveWaveform isStreaming={isStreaming} audioLevel={audioLevel} currentChunk={currentChunk} />
+        <MicSessionTimelineChart logs={logs} isStreaming={isStreaming} durationSec={elapsedSec} />
+      </div>
+
       <MicTelemetryLogs logs={logs} />
       <MicSecurityAlertModal alert={activeAlert} onClose={() => setActiveAlert(null)} />
     </div>

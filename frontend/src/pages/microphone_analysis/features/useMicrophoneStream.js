@@ -67,6 +67,13 @@ export function useMicrophoneStream(streamMode, contextConfig) {
         (chunk) => {
           setLatestResult(chunk); setCurrentChunk(chunk.chunkId);
           setLogs((p) => [chunk, ...p]);
+          const ctxScore = Number(chunk.contextDetectionRisk ?? 0);
+          if (chunk.threatTier === 'CRITICAL' || ctxScore >= 70) {
+            const reason = ctxScore >= 65 && (chunk.voiceDetectionRisk ?? 0) < 60
+              ? `Suspicious spoken phrases detected (${ctxScore}% Context Risk).`
+              : `High risk alert (${chunk.riskScore}%). Review voice & conversation immediately.`;
+            setActiveAlert({ call_id: 'LIVE_MIC', tier: 'CRITICAL', recommendation: chunk.action, reason });
+          }
         },
         (lvl) => setAudioLevel(lvl),
         () => contextRef.current
@@ -111,7 +118,7 @@ export function useMicrophoneStream(streamMode, contextConfig) {
         const res = await analyzeAudioEnterprise(file, {
           callerId: 'LAPTOP_MIC_SESSION', route_type: contextRef.current.routeType,
           transaction_amount: contextRef.current.transactionAmount, known_contact: contextRef.current.knownContact,
-          claimed_identity: contextRef.current.claimedIdentity
+          claimed_identity: contextRef.current.claimedIdentity, modelMode: contextRef.current.modelMode || 'acoustic_only'
         });
         if (res) {
           saveVoiceAnalysisRecord({

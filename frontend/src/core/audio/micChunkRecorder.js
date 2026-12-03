@@ -8,6 +8,7 @@ let activeStream = null;
 let audioContext = null;
 let scriptNode = null;
 let pcmBuffer = [];
+let prevSliceSamples = [];
 let allSessionSamples = [];
 let chunkCounter = 0;
 let isRecording = false;
@@ -48,6 +49,7 @@ function encodeWavBlob(samples, sampleRate = 16000) {
 export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextPayload) {
   stopMicStream();
   pcmBuffer = [];
+  prevSliceSamples = [];
   allSessionSamples = [];
   chunkCounter = 0;
   isRecording = true;
@@ -79,7 +81,10 @@ export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextP
       onAudioLevel?.(Math.min(100, Math.round(rms * 250)));
 
       if (pcmBuffer.length >= targetChunkSamples) {
-        const slice = new Float32Array(pcmBuffer.splice(0, targetChunkSamples));
+        const fresh = pcmBuffer.splice(0, targetChunkSamples);
+        const window4s = prevSliceSamples.length > 0 ? prevSliceSamples.concat(fresh) : fresh;
+        prevSliceSamples = fresh;
+        const slice = new Float32Array(window4s);
         chunkCounter += 1;
         const currentCount = chunkCounter;
         const wavBlob = encodeWavBlob(slice, sampleRate);
@@ -93,7 +98,7 @@ export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextP
           formData.append('transaction_amount', String(ctx.transactionAmount || 0));
           formData.append('known_contact', String(ctx.knownContact !== false));
           formData.append('claimed_identity', ctx.claimedIdentity || '');
-          formData.append('model_mode', ctx.modelMode || ctx.model_mode || 'both');
+          formData.append('model_mode', ctx.modelMode || ctx.model_mode || 'acoustic_only');
 
           const res = await fetch('/api/v1/analyze-audio', { method: 'POST', body: formData });
           if (res.ok) {
@@ -106,8 +111,8 @@ export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextP
               threatTier: data.final_threat_tier ?? data.threat_tier ?? 'SAFE',
               isSynthetic: Boolean(data.is_synthetic || (data.final_risk_score >= 50)),
               voiceDetectionRisk: Number(data.voice_detection_risk ?? data.risk_breakdown?.voice_detection_risk ?? data.final_risk_score ?? 10.0),
-              contextDetectionRisk: Number(data.context_detection_risk ?? data.risk_breakdown?.context_detection_risk ?? 15.0),
-              analysisMode: data.analysis_mode || 'dual_fusion',
+              contextDetectionRisk: Number(data.context_detection_risk ?? data.risk_breakdown?.context_detection_risk ?? 0.0),
+              analysisMode: data.analysis_mode || 'acoustic_only',
               attributions: data.attributions || {},
               riskBreakdown: data.risk_breakdown || null,
               dspFeatures: data.multi_layer_analysis || data.dsp_features || null,

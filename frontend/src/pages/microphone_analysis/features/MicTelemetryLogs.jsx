@@ -2,6 +2,13 @@ import React from 'react';
 import { Terminal } from 'lucide-react';
 
 function formatForensicDiagnosis(log, isCrit, isElev) {
+  const speech = log.speechTextAnalysis || log.speech_text_analysis;
+  const ctxRisk = Number(log.contextDetectionRisk ?? log.context_detection_risk ?? 0);
+  if (speech?.enabled && speech?.has_speech && ctxRisk >= 40) {
+    const phrases = (speech.detected_phrases || []).map((p) => `"${p.phrase}"`).slice(0, 2).join(', ');
+    return `Spoken Context Alert (${ctxRisk}%): ${phrases || speech.transcript?.slice(0, 48)}`;
+  }
+
   const dsp = log.dspFeatures;
   const isSwap = log.voiceSwap ||
     log.speakerVerification?.voice_swap_detected ||
@@ -15,22 +22,18 @@ function formatForensicDiagnosis(log, isCrit, isElev) {
   if (dsp) {
     const pitch = Math.round(dsp.f0_pitch_hz ?? dsp.f0_mean ?? 0);
     const jitter = Number(dsp.jitter_percent ?? (dsp.jitter_ppq ? dsp.jitter_ppq * 100 : 0)).toFixed(2);
-    const shimmer = Number(dsp.shimmer_percent ?? (dsp.shimmer_apq ? dsp.shimmer_apq * 100 : 0)).toFixed(2);
     if (isCrit) {
-      return `Synthetic Vocoder: Glottal Jitter ${jitter}%, Pitch ${pitch}Hz, Flatness ${Number(dsp.spectral_flatness || 0.02).toFixed(3)}`;
+      return `AI Voice Signature: Pitch ${pitch}Hz, Suppressed Jitter ${jitter}%`;
     }
     if (isElev) {
-      const pause = Math.round((dsp.pause_ratio ?? 0) * 100);
-      return `Prosodic Discontinuity: Jitter ${jitter}%, Pause ${pause}%, Shimmer ${shimmer}%`;
+      return `Suspicious Prosody: Jitter ${jitter}%, Pitch ${pitch}Hz`;
     }
-    return `Organic Phonation: Jitter ${jitter}%, Shimmer ${shimmer}%, F0 ${pitch}Hz`;
+    return speech?.enabled && speech?.has_speech
+      ? `Human Speech: "${speech.transcript.slice(0, 38)}"`
+      : `Natural Human Voice: F0 ${pitch}Hz, Jitter ${jitter}%`;
   }
 
-  return isCrit
-    ? 'Neural Vocoder Aliasing & Glottal Jitter Suppressed'
-    : isElev
-    ? 'Elevated HNR with Phase Discontinuity Anomaly'
-    : 'Normal Laryngeal Micro-Perturbation & Natural Phonation';
+  return isCrit ? 'High-Risk Voice / Content Anomaly Detected' : isElev ? 'Caution: Elevated Risk Signal' : 'Normal Human Voice Pattern';
 }
 
 export function MicTelemetryLogs({ logs = [] }) {
@@ -39,17 +42,17 @@ export function MicTelemetryLogs({ logs = [] }) {
       <div className="panel-header-row">
         <div className="panel-title-group">
           <Terminal size={18} className="text-accent" />
-          <h3 className="panel-heading">Live Telemetry & Evaluation Logs (Every 2s)</h3>
+          <h3 className="panel-heading">Live Evaluation Logs (Every 2s)</h3>
         </div>
         <span className="mono-metric text-dim text-xs">
-          Total Evaluated Cycles: {logs.length}
+          Total Cycles: {logs.length}
         </span>
       </div>
 
       <div className="telemetry-table-container clay-inset">
         {logs.length === 0 ? (
           <div className="empty-logs-placeholder text-dim text-xs">
-            Awaiting streaming activation. Click &quot;Start Streaming Analysis&quot; above to begin live acoustic inference.
+            Awaiting live audio. Click &quot;Start Mic Stream&quot; above to begin real-time analysis.
           </div>
         ) : (
           <table className="telemetry-table">
@@ -57,45 +60,39 @@ export function MicTelemetryLogs({ logs = [] }) {
               <tr>
                 <th>Time</th>
                 <th>Interval</th>
-                <th>Risk Score</th>
-                <th>Threat Tier</th>
-                <th>Biometrics</th>
-                <th>Acoustic Forensic Diagnosis</th>
-                <th>Protocol Action</th>
+                <th>Overall</th>
+                <th>Voice</th>
+                <th>Context</th>
+                <th>Status</th>
+                <th>Diagnosis / Words</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
               {logs.slice(0, 50).map((log, idx) => {
                 const isCrit = log.threatTier === 'CRITICAL' || log.riskScore >= 70;
-                const isElev = log.threatTier === 'ELEVATED' || (log.riskScore >= 45 && !isCrit);
-                const diagnosis = formatForensicDiagnosis(log, isCrit, isElev);
-                const driftVal = log.speakerDrift ?? log.speakerVerification?.max_drift;
+                const isElev = log.threatTier === 'WARN' || log.threatTier === 'ELEVATED' || (log.riskScore >= 40 && !isCrit);
+                const vRisk = log.voiceDetectionRisk ?? log.voice_detection_risk ?? log.riskScore;
+                const cRisk = log.analysisMode === 'acoustic_only' ? null : (log.contextDetectionRisk ?? log.context_detection_risk ?? 0);
 
                 return (
                   <tr key={idx} className={isCrit ? 'row-alert' : ''}>
                     <td className="mono-metric text-xs">{log.timeLabel}</td>
-                    <td className="mono-metric text-xs">#{log.chunkId} (T+{log.timestampSec}s)</td>
+                    <td className="mono-metric text-xs">#{log.chunkId} ({log.timestampSec}s)</td>
                     <td className="mono-metric text-xs font-bold">
                       <span className={isCrit ? 'text-danger' : isElev ? 'text-warning' : 'text-safe'}>
                         {log.riskScore}%
                       </span>
                     </td>
+                    <td className="mono-metric text-xs">{Number(vRisk).toFixed(0)}%</td>
+                    <td className="mono-metric text-xs">{cRisk === null ? 'OFF' : `${Number(cRisk).toFixed(0)}%`}</td>
                     <td>
                       <span className={`badge ${isCrit ? 'badge-danger' : isElev ? 'badge-warning' : 'badge-safe'}`}>
                         {log.threatTier}
                       </span>
                     </td>
-                    <td className="mono-metric text-xs">
-                      Drift: {typeof driftVal === 'number' ? driftVal.toFixed(3) : '--'}
-                    </td>
-                    <td className="text-xs text-dim">
-                      {diagnosis}
-                    </td>
-                    <td>
-                      <span className="mono-metric text-xs text-accent">
-                        {log.action}
-                      </span>
-                    </td>
+                    <td className="text-xs text-dim">{formatForensicDiagnosis(log, isCrit, isElev)}</td>
+                    <td><span className="mono-metric text-xs text-accent">{log.action}</span></td>
                   </tr>
                 );
               })}

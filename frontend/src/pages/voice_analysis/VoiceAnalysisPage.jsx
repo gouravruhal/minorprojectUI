@@ -13,7 +13,7 @@ import './features/ForensicAnalysisView.css';
 import './VoiceAnalysisPage.css';
 
 export function VoiceAnalysisPage() {
-  const [modelMode, setModelMode] = useState('both');
+  const [modelMode, setModelMode] = useState('acoustic_only');
   const {
     uploadedFile,
     customFileResult,
@@ -34,24 +34,31 @@ export function VoiceAnalysisPage() {
     }
   }, [isUploading, customFileResult]);
 
+  const handleModeChange = (mode) => {
+    setModelMode(mode);
+    if (uploadedFile && !isUploading) {
+      handleFileUpload(uploadedFile, true, { modelMode: mode });
+    }
+  };
+
   return (
     <div className="voice-analysis-console forensics-container">
       {/* 1. Header Hero */}
       <div className="forensics-hero-strip animate-fade-in">
         <div>
           <h2 className="forensics-hero-title">
-            <span>Recording Analysis: Acoustic Deepfake Inspector</span>
+            <span>Recording Analysis: Voice &amp; Context Inspector</span>
           </h2>
           <p className="forensics-hero-desc">
-            Multi-segment sliding window acoustics, biometrics drift tracking, and hybrid peak-mean synthetic speech detection.
+            Upload any voice recording. Default Voice Analysis checks for AI voice clones; switch to Voice + Context Analysis to also scan spoken words for suspicious phrases and calculate unified risk.
           </p>
         </div>
       </div>
 
-      {/* 2. Model Selection (Multi-Model vs Single Models) */}
+      {/* 2. Model Selection (Default Voice Analysis vs Voice + Context Analysis) */}
       <ModelAnalysisSelector
         selectedMode={modelMode}
-        onSelectMode={(mode) => setModelMode(mode)}
+        onSelectMode={handleModeChange}
         disabled={isUploading}
       />
 
@@ -89,7 +96,10 @@ export function VoiceAnalysisPage() {
               speechAnalysis={customFileResult.speech_text_analysis}
             />
 
-            <SpeechTranscriptPanel speechAnalysis={customFileResult.speech_text_analysis} />
+            <SpeechTranscriptPanel
+              speechAnalysis={customFileResult.speech_text_analysis}
+              modelMode={modelMode}
+            />
 
             <MultiBlockTimeline
               segments={customFileResult.segments || []}

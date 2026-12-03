@@ -1,7 +1,7 @@
 """
-Unit tests for Audio-Language LLM & Conversational Intent Recognition.
-Verifies Speech-to-Text ASR, suspicious phrase extraction, speaker attribution,
-and cross-modal social engineering detection.
+Unit tests for Trained Context Classifier, Audio-Language LLM, and Speech Intent.
+Verifies checkpoint training/loading, generalized ML classification on unseen text,
+suspicious phrase extraction, and default vs context-enabled forensic pipelines.
 """
 import os
 import sys
@@ -18,6 +18,22 @@ DOWNLOADS_DIR = os.path.join(root_dir, "downloads")
 
 class TestAudioLanguageLLM(unittest.TestCase):
 
+    def test_trained_context_classifier_loaded_and_discriminates(self):
+        self.assertTrue(audio_language_llm.classifier.is_trained)
+        scam = audio_language_llm.analyze_text(
+            "Hello share your six digit verification code and wire funds right now or your account closes"
+        )
+        self.assertGreaterEqual(scam["ml_context_score"], 70.0)
+        self.assertGreaterEqual(scam["semantic_threat_score"], 70.0)
+        self.assertEqual(scam["context_verdict"], "CRITICAL")
+
+        benign = audio_language_llm.analyze_text(
+            "Good morning everyone let us meet tomorrow afternoon to discuss the project design slides"
+        )
+        self.assertLess(benign["ml_context_score"], 35.0)
+        self.assertLess(benign["semantic_threat_score"], 40.0)
+        self.assertEqual(benign["context_verdict"], "SAFE")
+
     def test_suspicious_phrase_extraction(self):
         text = "Hello, this is Rajesh. Please execute an urgent wire transfer of funds immediately. Send the OTP verification code."
         phrases = audio_language_llm.extract_suspicious_phrases(text)
@@ -27,42 +43,27 @@ class TestAudioLanguageLLM(unittest.TestCase):
         self.assertIn("CREDENTIAL_HARVESTING", categories)
         self.assertIn("IMPERSONATION_CLAIM", categories)
 
-    def test_impersonation_claim_biometric_mismatch(self):
-        text = "This is Rajesh Sharma, CEO of the company. Approve the invoice immediately."
-        res = audio_language_llm.analyze(
-            audio_input=b"",
-            claimed_vip="VIP-001",
-            vip_verification={"voiceprint_match_pct": 14.5, "impersonation_detected": True},
-            acoustic_prob=85.0
-        )
-        # Directly test phrase extraction on text
-        phrases = audio_language_llm.extract_suspicious_phrases(text)
-        self.assertTrue(len(phrases) >= 2)
-        self.assertIn("IMPERSONATION_CLAIM", [p["category"] for p in phrases])
-
-    def test_transcribe_audio_from_file(self):
-        sample_path = os.path.join(DOWNLOADS_DIR, "human_sample_1.wav")
-        if os.path.exists(sample_path):
-            with open(sample_path, "rb") as f:
-                raw_bytes = f.read()
-            res = audio_language_llm.analyze(raw_bytes, acoustic_prob=10.0)
-            self.assertIn("transcript", res)
-            self.assertIn("speaker_attribution", res)
-            self.assertIn("llm_reasoning", res)
-
-    def test_forensic_stream_service_includes_speech_intent(self):
+    def test_default_voice_only_vs_context_enabled_pipeline(self):
         sample_path = os.path.join(DOWNLOADS_DIR, "human_indian_english_rajesh.wav")
         if os.path.exists(sample_path):
             with open(sample_path, "rb") as f:
                 data = f.read()
-            report = forensic_stream_service.analyze_full_call(
-                data, filename="human_indian_english_rajesh.wav",
-                context={"claimed_vip": "VIP-001", "transaction_amount": 75000}
+
+            # Default mode: Voice Analysis Only
+            rep_default = forensic_stream_service.analyze_full_call(
+                data, filename="human_indian_english_rajesh.wav"
             )
-            self.assertIn("speech_text_analysis", report)
-            self.assertIn("transcript", report["speech_text_analysis"])
-            self.assertIn("semantic_threat_score", report["speech_text_analysis"])
-            self.assertIn("speaker_attribution", report["speech_text_analysis"])
+            self.assertEqual(rep_default["analysis_mode"], "acoustic_only")
+            self.assertFalse(rep_default["speech_text_analysis"]["enabled"])
+            self.assertEqual(rep_default["context_detection_risk"], 0.0)
+
+            # Combined mode: Voice + Context Analysis
+            rep_both = forensic_stream_service.analyze_full_call(
+                data, filename="human_indian_english_rajesh.wav",
+                context={"model_mode": "both"}
+            )
+            self.assertEqual(rep_both["analysis_mode"], "both")
+            self.assertTrue(rep_both["speech_text_analysis"]["enabled"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,41 +3,41 @@ import { Layers, Cpu, MessageSquareQuote, Check } from 'lucide-react';
 
 export const MODEL_MODES = [
   {
-    id: 'both',
-    title: 'Dual-Model Multi-Layer Fusion',
-    shortLabel: 'Both Models (Dual Fusion)',
-    badge: 'Recommended',
-    icon: Layers,
-    desc: 'Fuses Deep ResNet Acoustic Model + DSP Prosody + Audio-Language Context LLM (50% Model + 20% DSP + 15% VIP + 15% Context).'
+    id: 'acoustic_only',
+    title: 'Voice Analysis (Default)',
+    shortLabel: 'Voice Analysis (Default)',
+    badge: 'Default',
+    icon: Cpu,
+    desc: 'Uses the Deep Learning Voice Model to detect AI clones, synthetic vocoders, and vocal physics using audio only.'
   },
   {
-    id: 'acoustic_only',
-    title: 'Voice Deepfake Model Only',
-    shortLabel: 'Voice Acoustic Model',
-    badge: 'Acoustic / DSP',
-    icon: Cpu,
-    desc: 'Evaluates neural vocoder phase artifacts, glottal jitter/shimmer micro-perturbations, and physical vocal tract geometry.'
+    id: 'both',
+    title: 'Voice + Context Analysis',
+    shortLabel: 'Voice + Context Analysis',
+    badge: 'Deep Model + Context LLM',
+    icon: Layers,
+    desc: 'Runs BOTH the Deep Learning Voice Model AND the trained Context Analysis LLM to scan spoken words for fraud phrases and trigger risk alerts.'
   },
   {
     id: 'context_llm_only',
-    title: 'Conversational Context LLM Only',
-    shortLabel: 'Context Intent LLM',
-    badge: 'Semantic / ASR',
+    title: 'Context Analysis Only',
+    shortLabel: 'Context Analysis Only',
+    badge: 'Words & Intent LLM',
     icon: MessageSquareQuote,
-    desc: 'Transcribes spoken speech into text, extracts suspicious fraud phrases, and scores conversational social engineering urgency.'
+    desc: 'Transcribes speech from your recording or microphone and uses the trained Context Classifier LLM to detect suspicious phrases.'
   }
 ];
 
-export function ModelAnalysisSelector({ selectedMode = 'both', onSelectMode, disabled = false }) {
+export function ModelAnalysisSelector({ selectedMode = 'acoustic_only', onSelectMode, disabled = false }) {
   return (
     <div className="model-selector-card card clay-card animate-fade-in" id="model-analysis-selector">
       <div className="panel-header-row">
         <div className="panel-title-group">
           <Layers size={18} className="text-accent" />
-          <h3 className="panel-heading">AI Engine Analysis Mode Configuration</h3>
+          <h3 className="panel-heading">Select AI Detection Mode</h3>
         </div>
         <span className="badge badge-accent text-xs">
-          Active: {MODEL_MODES.find((m) => m.id === selectedMode)?.shortLabel || 'Dual Fusion'}
+          Active: {MODEL_MODES.find((m) => m.id === selectedMode)?.shortLabel || 'Voice Analysis (Default)'}
         </span>
       </div>
 
