@@ -36,7 +36,10 @@ function formatForensicDiagnosis(log, isCrit, isElev) {
   return isCrit ? 'High-Risk Voice / Content Anomaly Detected' : isElev ? 'Caution: Elevated Risk Signal' : 'Normal Human Voice Pattern';
 }
 
-export function MicTelemetryLogs({ logs = [] }) {
+export function MicTelemetryLogs({ logs = [], modelMode = 'acoustic_only' }) {
+  const showVoice = modelMode !== 'context_llm_only';
+  const showContext = modelMode !== 'acoustic_only';
+
   return (
     <div className="mic-telemetry-logs-card card clay-card">
       <div className="panel-header-row">
@@ -61,8 +64,8 @@ export function MicTelemetryLogs({ logs = [] }) {
                 <th>Time</th>
                 <th>Interval</th>
                 <th>Overall</th>
-                <th>Voice</th>
-                <th>Context</th>
+                {showVoice && <th>Voice</th>}
+                {showContext && <th>Context</th>}
                 <th>Status</th>
                 <th>Diagnosis / Words</th>
                 <th>Action</th>
@@ -73,7 +76,7 @@ export function MicTelemetryLogs({ logs = [] }) {
                 const isCrit = log.threatTier === 'CRITICAL' || log.riskScore >= 70;
                 const isElev = log.threatTier === 'WARN' || log.threatTier === 'ELEVATED' || (log.riskScore >= 40 && !isCrit);
                 const vRisk = log.voiceDetectionRisk ?? log.voice_detection_risk ?? log.riskScore;
-                const cRisk = log.analysisMode === 'acoustic_only' ? null : (log.contextDetectionRisk ?? log.context_detection_risk ?? 0);
+                const cRisk = log.contextDetectionRisk ?? log.context_detection_risk ?? 0;
 
                 return (
                   <tr key={idx} className={isCrit ? 'row-alert' : ''}>
@@ -84,8 +87,8 @@ export function MicTelemetryLogs({ logs = [] }) {
                         {log.riskScore}%
                       </span>
                     </td>
-                    <td className="mono-metric text-xs">{Number(vRisk).toFixed(0)}%</td>
-                    <td className="mono-metric text-xs">{cRisk === null ? 'OFF' : `${Number(cRisk).toFixed(0)}%`}</td>
+                    {showVoice && <td className="mono-metric text-xs">{vRisk !== null ? `${Number(vRisk).toFixed(0)}%` : '--'}</td>}
+                    {showContext && <td className="mono-metric text-xs">{cRisk !== null ? `${Number(cRisk).toFixed(0)}%` : '--'}</td>}
                     <td>
                       <span className={`badge ${isCrit ? 'badge-danger' : isElev ? 'badge-warning' : 'badge-safe'}`}>
                         {log.threatTier}

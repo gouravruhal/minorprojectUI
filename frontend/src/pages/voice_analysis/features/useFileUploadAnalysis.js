@@ -3,7 +3,7 @@ import { uploadRecording, analyzeAudioEnterprise } from '../../../core/api/voice
 import { saveVoiceAnalysisRecord } from '../../../core/state/contextAnalysisStore';
 import { enrichForensicTelemetry } from './forensicEnricher';
 
-const MAX_FILE_SIZE = 25 * 1024 * 1024;
+const MAX_FILE_SIZE = 60 * 1024 * 1024;
 
 const resolveAudioDuration = (file) => new Promise((resolve) => {
   try {
@@ -28,12 +28,12 @@ export function useFileUploadAnalysis() {
     if (!file) return;
     setFileError(null);
     if (file.size > MAX_FILE_SIZE) {
-      setFileError('File exceeds maximum limit of 25MB.');
+      setFileError('File exceeds maximum limit of 60MB.');
       return;
     }
-    const isAudio = file.type?.startsWith('audio/') || /\.(wav|mp3|webm|ogg|m4a|flac)$/i.test(file.name);
-    if (!isAudio) {
-      setFileError('Unsupported file format. Please upload a WAV, MP3, or WebM audio file.');
+    const isMedia = file.type?.startsWith('audio/') || file.type?.startsWith('video/') || /\.(wav|mp3|webm|ogg|m4a|flac|mp4|mov|mkv|avi)$/i.test(file.name);
+    if (!isMedia) {
+      setFileError('Unsupported file format. Please upload an audio or video file (WAV, MP3, MP4, MOV, MKV, M4A, WebM).');
       return;
     }
 
@@ -83,8 +83,8 @@ export function useFileUploadAnalysis() {
         isSynthetic: Boolean(risk >= 50),
         riskScore: risk,
         final_risk_score: risk,
-        voice_detection_risk: Number(backendResult.voice_detection_risk ?? risk),
-        context_detection_risk: Number(backendResult.context_detection_risk ?? 0.0),
+        voice_detection_risk: backendResult.voice_detection_risk !== null && backendResult.voice_detection_risk !== undefined ? Number(backendResult.voice_detection_risk) : null,
+        context_detection_risk: backendResult.context_detection_risk !== null && backendResult.context_detection_risk !== undefined ? Number(backendResult.context_detection_risk) : null,
         analysis_mode: backendResult.analysis_mode || contextOpts.modelMode || 'acoustic_only',
         final_threat_tier: backendResult.final_threat_tier || (risk >= 70 ? 'CRITICAL' : risk >= 40 ? 'WARN' : 'SAFE'),
         action_recommendation: backendResult.action_recommendation || (risk >= 70 ? 'TRIGGER_MFA_CHALLENGE' : 'CONTINUE_MONITORING'),

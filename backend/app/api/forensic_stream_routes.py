@@ -108,12 +108,13 @@ async def live_call_websocket(websocket: WebSocket, call_id: str):
                 frame = forensic_stream_service.process_stream_chunk(call_id, samples, sr=sr)
                 if frame is not None:
                     await websocket.send_json(frame)
-                    ctx_risk = frame.get("context_detection_risk", 0)
-                    if frame.get("threat_tier") == "CRITICAL" or frame.get("voice_swap") or ctx_risk >= 65.0:
+                    ctx_risk = float(frame.get("context_detection_risk") or 0.0)
+                    v_risk = float(frame.get("voice_detection_risk") or 0.0)
+                    if frame.get("threat_tier") == "CRITICAL" or frame.get("voice_swap") or ctx_risk >= 70.0:
                         reason = (
-                            f"Suspicious spoken words & fraud context detected ({ctx_risk}% Context Risk)."
-                            if ctx_risk >= 65.0 and frame.get("voice_detection_risk", 0) < 60.0
-                            else "Mid-call voice swap, synthetic voice, or suspicious conversational threat detected."
+                            f"Criminal / high-risk threat words detected ({ctx_risk}% Context Risk)."
+                            if ctx_risk >= 70.0 and v_risk < 60.0
+                            else "High-risk AI voice, voice swap, or criminal fraud threat detected."
                         )
                         await websocket.send_json({
                             "event": "SECURITY_ALERT",

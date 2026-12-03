@@ -44,7 +44,7 @@ export function AudioForensicIngress({
         <input
           ref={fileInputRef}
           type="file"
-          accept="audio/*,.wav,.mp3,.ogg,.webm,.flac,.m4a"
+          accept="audio/*,video/*,.wav,.mp3,.ogg,.webm,.m4a,.flac,.mp4,.mov,.mkv,.avi"
           style={{ display: 'none' }}
           onChange={handleInputChange}
         />
@@ -52,10 +52,10 @@ export function AudioForensicIngress({
           <UploadCloud size={24} style={{ color: 'var(--accent-blue)' }} />
         </div>
         <h4 style={{ margin: '0 0 0.35rem 0', color: 'var(--text-main)', fontSize: '1.05rem', fontWeight: 700 }}>
-          {isDragOver ? 'Release to Drop Voice Recording' : 'Upload Voice Recording for Forensic Inspection'}
+          {isDragOver ? 'Release to Drop Audio / Video' : 'Upload Voice Recording or 20–30s Video'}
         </h4>
         <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-          Supports WAV, MP3, FLAC, M4A, and WebM (Max 25MB). System will slice into 5-second parts for deep acoustic analysis.
+          Supports WAV, MP3, MP4, MOV, MKV, M4A, FLAC, and WebM (Max 60MB). Extracts full audio &amp; transcribes all spoken dialogue.
         </p>
       </div>
 

@@ -23,15 +23,30 @@ def build_and_save_report(
     tier = agg["final_threat_tier"]
     action = agg["action_recommendation"]
     ctx_enabled = bool(speech_intent.get("enabled", False))
-    if ctx_enabled and (speech_intent.get("semantic_threat_score", 0) >= 60.0 or speech_intent.get("impersonation_claim_detected")):
-        final_risk = max(final_risk, round(0.88 * float(speech_intent.get("semantic_threat_score", 75.0)), 1))
-        tier = "CRITICAL" if final_risk >= 70.0 else "WARN"
-        action = "FREEZE_TRANSACTION" if final_risk >= 70.0 else "REQUEST_CALLBACK"
+    mode = str((context or {}).get("model_mode", "acoustic_only")).lower()
 
-    voice_risk = agg.get("voice_detection_risk", final_risk)
-    context_risk = float(speech_intent.get("semantic_threat_score", 0.0)) if ctx_enabled else 0.0
-    if ctx_enabled and agg.get("context_detection_risk", 0.0) > context_risk:
-        context_risk = agg["context_detection_risk"]
+    if ctx_enabled:
+        c_verdict = speech_intent.get("context_verdict", "SAFE")
+        c_score = float(speech_intent.get("semantic_threat_score", 0.0))
+        if mode in ("context", "llm", "context_llm_only"):
+            final_risk = c_score
+            tier = "CRITICAL" if c_verdict == "ALERT" else ("WARN" if c_verdict == "SUSPICIOUS" else "SAFE")
+            action = "FREEZE_TRANSACTION" if tier == "CRITICAL" else ("REQUEST_CALLBACK" if tier == "WARN" else "CONTINUE_MONITORING")
+        elif c_verdict == "ALERT" or c_score >= 70.0:
+            final_risk = max(final_risk, c_score)
+            tier = "CRITICAL"
+            action = "FREEZE_TRANSACTION"
+        elif c_verdict == "SUSPICIOUS" or c_score >= 40.0:
+            if tier != "CRITICAL":
+                final_risk = max(final_risk, min(68.5, c_score))
+                tier = "WARN"
+                action = "REQUEST_CALLBACK"
+
+    voice_risk = None if mode in ("context", "llm", "context_llm_only") else agg.get("voice_detection_risk", final_risk)
+    if mode in ("acoustic", "voice", "acoustic_only"):
+        context_risk = None
+    else:
+        context_risk = float(speech_intent.get("semantic_threat_score", 0.0))
 
     report = {
         "analysis_id": analysis_id,
@@ -45,9 +60,9 @@ def build_and_save_report(
         "threat_tier": tier,
         "is_synthetic": bool(final_risk >= 50.0),
         "action_recommendation": action,
-        "analysis_mode": (context or {}).get("model_mode", "acoustic_only"),
-        "voice_detection_risk": round(float(voice_risk), 1),
-        "context_detection_risk": round(float(context_risk), 1),
+        "analysis_mode": mode,
+        "voice_detection_risk": round(float(voice_risk), 1) if voice_risk is not None else None,
+        "context_detection_risk": round(float(context_risk), 1) if context_risk is not None else None,
         "overall_spoof_prob": agg["overall_spoof_prob"],
         "spoof_probability": agg["overall_spoof_prob"],
         "segments_count": len(segments),

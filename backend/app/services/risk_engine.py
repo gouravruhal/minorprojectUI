@@ -113,21 +113,26 @@ class ForensicRiskEngine:
         # Context & Conversational Threat Risk
         context_risk = float(np.clip(s_context, 0.0, 100.0)) if (context_enabled or ctx_risk > 0.0) else 0.0
 
-        # Model Mode Switch: 'acoustic_only' (Voice Default), 'both' (Voice + Context), 'context_llm_only'
+        # Model Mode Switch: 'acoustic_only' (Default), 'both', 'context_llm_only'
         mode = str(ctx.get("model_mode", ctx.get("analysis_mode", "acoustic_only"))).lower()
+        out_voice_risk: Optional[float] = round(voice_risk, 1)
+        out_context_risk: Optional[float] = round(context_risk, 1)
+
         if mode in ("acoustic", "voice", "acoustic_only"):
             raw_composite = voice_risk
+            out_context_risk = None
             active_mode = "acoustic_only"
         elif mode in ("context", "llm", "context_llm_only"):
             raw_composite = context_risk
+            out_voice_risk = None
             active_mode = "context_llm_only"
         else:
             weighted = (0.50 * s_model) + (0.20 * s_prosody) + (0.15 * s_speaker) + (0.15 * context_risk)
-            # Ensure neither severe voice deepfake nor severe spoken scam text is masked
+            # In 'both' mode: criminal context ALERT (>=70) escalates CRITICAL; money/manipulation SUSPICIOUS (40-69) stays WARN unless voice is synthetic
             threat_floor = max(
                 0.50 * voice_risk + 0.50 * context_risk,
                 0.90 * voice_risk if voice_risk >= 70.0 else 0.0,
-                0.88 * context_risk if context_risk >= 70.0 else (0.85 * context_risk if context_risk >= 40.0 else 0.0)
+                context_risk if context_risk >= 70.0 else (min(68.5, max(44.0, context_risk)) if context_risk >= 40.0 else 0.0)
             )
             raw_composite = max(weighted, threat_floor)
             if is_swap or is_impersonation:
@@ -146,7 +151,7 @@ class ForensicRiskEngine:
 
         r_total = round(float(self.smoothed_risk), 1)
 
-        # Threshold Triggers: 0-39 (Safe), 40-69 (Warn), 70+ (Critical)
+        # Threshold Triggers: 0-39 (Safe), 40-69 (Warn/Suspicious), 70+ (Critical/Alert)
         if r_total >= 70.0 or is_swap or is_impersonation:
             tier = "CRITICAL"
             rec = "FREEZE_TRANSACTION"
@@ -162,15 +167,15 @@ class ForensicRiskEngine:
             "threat_tier": tier,
             "action_recommendation": rec,
             "analysis_mode": active_mode,
-            "voice_detection_risk": round(voice_risk, 1),
-            "context_detection_risk": round(context_risk, 1),
+            "voice_detection_risk": out_voice_risk,
+            "context_detection_risk": out_context_risk,
             "risk_breakdown": {
                 "model_score": round(s_model, 1),
                 "prosody_score": round(s_prosody, 1),
                 "speaker_score": round(s_speaker, 1),
                 "context_score": round(s_context, 1),
-                "voice_detection_risk": round(voice_risk, 1),
-                "context_detection_risk": round(context_risk, 1),
+                "voice_detection_risk": out_voice_risk,
+                "context_detection_risk": out_context_risk,
                 "weighted_contributions": {
                     "model": round(0.50 * s_model, 1),
                     "prosody": round(0.20 * s_prosody, 1),

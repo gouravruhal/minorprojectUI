@@ -116,12 +116,14 @@ export function MicrophoneAnalysisPage() {
         isStreaming={isStreaming}
       />
 
-      <div className="mic-grid-top">
-        <MicLiveWaveform isStreaming={isStreaming} audioLevel={audioLevel} currentChunk={currentChunk} />
-        <MicSessionTimelineChart logs={logs} isStreaming={isStreaming} durationSec={elapsedSec} />
-      </div>
+      {contextConfig.modelMode !== 'context_llm_only' && (
+        <div className="mic-grid-top">
+          <MicLiveWaveform isStreaming={isStreaming} audioLevel={audioLevel} currentChunk={currentChunk} />
+          <MicSessionTimelineChart logs={logs} isStreaming={isStreaming} durationSec={elapsedSec} />
+        </div>
+      )}
 
-      <MicTelemetryLogs logs={logs} />
+      <MicTelemetryLogs logs={logs} modelMode={contextConfig.modelMode} />
       <MicSecurityAlertModal alert={activeAlert} onClose={() => setActiveAlert(null)} />
     </div>
   );

@@ -1,17 +1,18 @@
 """
-Trained Bilingual Conversational Context & Social Engineering Classifier.
-Combines Unicode-safe Word (English + Hindi Devanagari) & Character N-Gram TF-IDF
-with an Ensemble (LogisticRegression + Calibrated LinearSVC) to classify threats cleanly.
+Multi-Model 3-Class Conversational Context Classifier.
+Class 0 = SAFE | Class 1 = SUSPICIOUS (Money / Manipulation) | Class 2 = ALERT (Criminal / Threat / Fraud).
+Combines LogisticRegression, Calibrated LinearSVC, and Neural MLP over Unicode EN/HI TF-IDF.
 """
 import os
 import re
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 import joblib
 import numpy as np
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import VotingClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
+from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.svm import LinearSVC
 
@@ -19,38 +20,35 @@ UNICODE_CLEAN_RE = re.compile(r"[^a-zA-Z0-9\u0900-\u097F\s']")
 WORD_TOKEN_RE = r"[a-zA-Z0-9\u0900-\u097F']{2,}"
 
 class TrainedContextClassifier:
-    """Trained bilingual (English + Hindi + Hinglish) NLP threat classifier."""
+    """3-Class Multi-Model Ensemble (LR + SVM + Neural MLP) for Bilingual Context Analysis."""
 
     def __init__(self):
         self.pipeline = self._build_pipeline()
         self.is_trained = False
-        self.classes_ = [0, 1]
+        self.classes_ = [0, 1, 2]
 
     def _build_pipeline(self) -> Pipeline:
         features = FeatureUnion([
             ("word_tfidf", TfidfVectorizer(
-                lowercase=True,
-                token_pattern=WORD_TOKEN_RE,
-                ngram_range=(1, 3),
-                max_features=8000,
-                sublinear_tf=True,
-                strip_accents=None
+                lowercase=True, token_pattern=WORD_TOKEN_RE,
+                ngram_range=(1, 3), max_features=12000, sublinear_tf=True, strip_accents=None
             )),
             ("char_tfidf", TfidfVectorizer(
-                lowercase=True,
-                analyzer="char_wb",
-                ngram_range=(2, 5),
-                max_features=7000,
-                sublinear_tf=True,
-                strip_accents=None
+                lowercase=True, analyzer="char_wb",
+                ngram_range=(2, 5), max_features=9000, sublinear_tf=True, strip_accents=None
             ))
         ])
-        lr = LogisticRegression(C=3.0, max_iter=1200, class_weight="balanced", random_state=42)
+        lr = LogisticRegression(C=3.0, max_iter=1500, class_weight="balanced", random_state=42)
         svc = CalibratedClassifierCV(
             LinearSVC(C=1.5, class_weight="balanced", random_state=42), cv=3, method="sigmoid"
         )
+        mlp = MLPClassifier(
+            hidden_layer_sizes=(128, 64), max_iter=35, early_stopping=True,
+            n_iter_no_change=5, alpha=1e-3, random_state=42
+        )
         ensemble = VotingClassifier(
-            estimators=[("lr", lr), ("svc", svc)], voting="soft", weights=[0.55, 0.45]
+            estimators=[("lr", lr), ("svc", svc), ("mlp", mlp)],
+            voting="soft", weights=[0.40, 0.35, 0.25]
         )
         return Pipeline([("features", features), ("clf", ensemble)])
 
@@ -68,43 +66,60 @@ class TrainedContextClassifier:
         self.is_trained = True
         return self
 
-    def predict_proba(self, text: str) -> float:
-        """Returns calibrated suspicious/fraud probability in [0.0, 1.0]."""
+    def predict_probs(self, text: str) -> Dict[str, float]:
+        """Returns 3-class probabilities: p_safe, p_suspicious (money/manip), p_alert (criminal)."""
         cleaned = self.preprocess_text(text)
         if not cleaned or not self.is_trained:
-            return 0.0
+            return {"p_safe": 1.0, "p_suspicious": 0.0, "p_alert": 0.0, "pred_class": 0}
         probs = self.pipeline.predict_proba([cleaned])[0]
-        return float(np.clip(probs[1], 0.0, 1.0))
+        p_safe = float(probs[0])
+        p_susp = float(probs[1]) if len(probs) > 1 else 0.0
+        p_alert = float(probs[2]) if len(probs) > 2 else 0.0
+        pred_cls = int(np.argmax(probs))
+        return {
+            "p_safe": p_safe,
+            "p_suspicious": p_susp,
+            "p_alert": p_alert,
+            "pred_class": pred_cls
+        }
 
-    def explain_tokens(self, text: str, top_k: int = 5) -> List[Tuple[str, float]]:
-        """Identifies top positively contributing English/Hindi n-grams from the LR sub-estimator."""
+    def predict_proba(self, text: str) -> float:
+        """Backwards-compatible threat probability (P(SUSPICIOUS) + P(ALERT))."""
+        p = self.predict_probs(text)
+        return float(np.clip(p["p_suspicious"] + p["p_alert"], 0.0, 1.0))
+
+    def explain_tokens(self, text: str, top_k: int = 5) -> List[Tuple[str, float, int]]:
+        """Extracts top contributing English/Hindi tokens for SUSPICIOUS (1) or ALERT (2)."""
         cleaned = self.preprocess_text(text)
         if not cleaned or not self.is_trained:
             return []
         vec_union = self.pipeline.named_steps["features"]
         clf = self.pipeline.named_steps["clf"]
-        lr_est = clf.named_estimators_.get("lr") if hasattr(clf, "named_estimators_") else clf
+        lr_est = clf.named_estimators_.get("lr") if hasattr(clf, "named_estimators_") else None
         if lr_est is None or not hasattr(lr_est, "coef_"):
             return []
 
         X = vec_union.transform([cleaned])
-        coefs = lr_est.coef_[0]
+        coefs = lr_est.coef_
         names = vec_union.get_feature_names_out()
+        p_dict = self.predict_probs(cleaned)
+        target_cls = 2 if p_dict["p_alert"] >= p_dict["p_suspicious"] else 1
+        row_coef = coefs[target_cls] if coefs.shape[0] > target_cls else coefs[0]
 
         scored = []
         for idx in X.nonzero()[1]:
-            weight = float(X[0, idx] * coefs[idx])
-            if weight > 0.04 and names[idx].startswith("word_tfidf__"):
+            w = float(X[0, idx] * row_coef[idx])
+            if w > 0.04 and names[idx].startswith("word_tfidf__"):
                 tok = names[idx].replace("word_tfidf__", "").strip()
                 if len(tok) >= 2:
-                    scored.append((tok, round(weight, 3)))
+                    scored.append((tok, round(w, 3), target_cls))
 
         scored.sort(key=lambda x: x[1], reverse=True)
         seen, unique = set(), []
-        for tok, w in scored:
+        for tok, w, cls in scored:
             if tok not in seen:
                 seen.add(tok)
-                unique.append((tok, w))
+                unique.append((tok, w, cls))
             if len(unique) >= top_k:
                 break
         return unique

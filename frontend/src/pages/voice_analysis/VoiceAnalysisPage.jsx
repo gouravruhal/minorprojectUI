@@ -101,19 +101,23 @@ export function VoiceAnalysisPage() {
               modelMode={modelMode}
             />
 
-            <MultiBlockTimeline
-              segments={customFileResult.segments || []}
-              peakSegment={customFileResult.peak_segment}
-            />
+            {modelMode !== 'context_llm_only' && (
+              <>
+                <MultiBlockTimeline
+                  segments={customFileResult.segments || []}
+                  peakSegment={customFileResult.peak_segment}
+                />
 
-            <ForensicComparisonGraph
-              intervals={customFileResult.timeline_5s_intervals || []}
-              comparisonMetrics={customFileResult.comparison_metrics || {}}
-            />
+                <ForensicComparisonGraph
+                  intervals={customFileResult.timeline_5s_intervals || []}
+                  comparisonMetrics={customFileResult.comparison_metrics || {}}
+                />
 
-            <ForensicLLMTimelineLogs
-              llmExplanation={customFileResult.llm_risk_explanation}
-            />
+                <ForensicLLMTimelineLogs
+                  llmExplanation={customFileResult.llm_risk_explanation}
+                />
+              </>
+            )}
           </>
         )}
       </div>

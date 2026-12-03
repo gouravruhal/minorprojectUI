@@ -30,6 +30,7 @@ def disabled_context_payload() -> Dict[str, Any]:
 def evaluate_speech_intent(
     audio_data: Any,
     sr: int = 16000,
+    filename: Optional[str] = None,
     claimed_vip: Optional[str] = None,
     vip_verification: Optional[Dict[str, Any]] = None,
     acoustic_prob: float = 0.0,
@@ -44,6 +45,7 @@ def evaluate_speech_intent(
     res = audio_language_llm.analyze(
         audio_input=audio_data,
         sr_rate=sr,
+        filename=filename,
         claimed_vip=claimed_vip,
         vip_verification=vip_verification,
         acoustic_prob=acoustic_prob,
@@ -54,7 +56,7 @@ def evaluate_speech_intent(
         new_chunk = res["transcript"]
         if not transcript_history or transcript_history[-1] != new_chunk:
             transcript_history.append(new_chunk)
-            if len(transcript_history) > 3:
+            if len(transcript_history) > 4:
                 transcript_history.pop(0)
         combined_text = " ".join(transcript_history).strip()
         if combined_text and combined_text != new_chunk:

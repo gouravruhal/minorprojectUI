@@ -1,50 +1,34 @@
 import React from 'react';
-import { MessageSquare, AlertOctagon, UserCheck, UserX, ShieldAlert, Sparkles } from 'lucide-react';
+import { MessageSquare, AlertOctagon, Clock, ShieldAlert, Sparkles } from 'lucide-react';
 import './SpeechTranscriptPanel.css';
 
 export function SpeechTranscriptPanel({ speechAnalysis, modelMode = 'acoustic_only', isStreaming }) {
-  const isContextEnabled = modelMode !== 'acoustic_only' || speechAnalysis?.enabled;
-  if (!isContextEnabled && !speechAnalysis) return null;
+  if (modelMode === 'acoustic_only' && !speechAnalysis?.enabled) return null;
 
   const analysis = speechAnalysis || {};
-  if (analysis.enabled === false && modelMode === 'acoustic_only') {
-    return (
-      <div className="speech-transcript-card card clay-card animate-fade-in" id="speech-intent-panel">
-        <div className="panel-header-row">
-          <div className="panel-title-group">
-            <MessageSquare size={18} className="text-dim" />
-            <h3 className="panel-heading">Context & Spoken Words Scanner (Standby)</h3>
-          </div>
-          <span className="badge badge-neutral text-xs">Voice Analysis (Default Active)</span>
-        </div>
-        <p className="text-xs text-dim" style={{ margin: 0 }}>
-          {analysis.llm_reasoning || 'Voice Analysis mode is active by default. Select "Voice + Context Analysis" above to transcribe spoken words and detect suspicious phrases.'}
-        </p>
-      </div>
-    );
-  }
-
   const transcript = analysis.transcript || '';
   const phrases = analysis.detected_phrases || [];
-  const attribution = analysis.speaker_attribution || {};
+  const segments = analysis.utterance_segments || [];
   const reasoning = analysis.llm_reasoning || '';
   const semanticScore = analysis.semantic_threat_score ?? 0;
-  const isCritThreat = semanticScore >= 70 || attribution.impersonation_mismatch;
+  const verdict = analysis.context_verdict || (semanticScore >= 70 ? 'ALERT' : semanticScore >= 40 ? 'SUSPICIOUS' : 'SAFE');
+  const isAlert = verdict === 'ALERT';
+  const isSuspicious = verdict === 'SUSPICIOUS';
 
   return (
     <div className="speech-transcript-card card clay-card animate-fade-in" id="speech-intent-panel">
       <div className="panel-header-row">
         <div className="panel-title-group">
           <MessageSquare size={18} className="text-accent" />
-          <h3 className="panel-heading">Context Analysis: Spoken Words & Suspicious Phrase Scanner</h3>
+          <h3 className="panel-heading">Context Analysis: Full Speech Transcript &amp; Phrase Detection</h3>
         </div>
         <div className="flex-center gap-2">
           <span className="badge badge-accent flex-center gap-1">
             <Sparkles size={11} />
-            <span>Trained Context ML + LLM</span>
+            <span>{analysis.model_used || 'Multi-Model + HF LLM'}</span>
           </span>
-          <span className={`badge ${isCritThreat ? 'badge-danger' : semanticScore >= 40 || phrases.length > 0 ? 'badge-warning' : 'badge-safe'}`}>
-            Context Risk: {semanticScore}%
+          <span className={`badge ${isAlert ? 'badge-danger' : isSuspicious ? 'badge-warning' : 'badge-safe'}`}>
+            {verdict} ({semanticScore}%)
           </span>
         </div>
       </div>
@@ -52,15 +36,13 @@ export function SpeechTranscriptPanel({ speechAnalysis, modelMode = 'acoustic_on
       <div className="transcript-main-grid">
         <div className="transcript-box-col clay-inset">
           <div className="transcript-box-header">
-            <span className="transcript-label">Recognized Spoken Text</span>
-            <span className="text-xs text-dim">In-Memory Speech-to-Text</span>
+            <span className="transcript-label">Complete Recognized Spoken Words</span>
+            <span className="text-xs text-dim">{analysis.detected_language || 'EN / Hindi / Hinglish'}</span>
           </div>
           <p className="transcript-text">
             {transcript || (
               <span className="text-dim italic">
-                {isStreaming
-                  ? 'Listening live... Speak clearly to scan your words for suspicious intent.'
-                  : 'Waiting for audio speech.'}
+                {isStreaming ? 'Listening live... Speak clearly to transcribe and inspect your words.' : 'No spoken words recognized yet.'}
               </span>
             )}
           </p>
@@ -68,44 +50,53 @@ export function SpeechTranscriptPanel({ speechAnalysis, modelMode = 'acoustic_on
 
         <div className="attribution-box-col clay-inset">
           <div className="attribution-header">
-            <span className="attribution-label">Speaker & Context Verdict</span>
-            {attribution.impersonation_mismatch ? <UserX size={16} className="text-danger" /> : <UserCheck size={16} className="text-safe" />}
+            <span className="attribution-label">Context Threat Tier Rules</span>
           </div>
-          <div className="attribution-details">
-            <div className="attr-row">
-              <span className="attr-title">Speaker Identity:</span>
-              <span className="font-bold text-xs">{attribution.claimed_identity || 'Live Speaker'}</span>
-            </div>
-            <div className="attr-row">
-              <span className="attr-title">Trained Classifier Score:</span>
-              <span className="mono-metric font-bold text-xs">{analysis.ml_context_score ?? semanticScore}%</span>
-            </div>
-            <div className="attr-row">
-              <span className="attr-title">Verdict:</span>
-              <span className={`badge ${isCritThreat ? 'badge-danger' : semanticScore >= 40 ? 'badge-warning' : 'badge-safe'} text-xs`}>
-                {analysis.context_verdict || (isCritThreat ? 'CRITICAL' : 'SAFE')}
-              </span>
-            </div>
+          <div className="attribution-details text-xs">
+            <div className="attr-row"><span className="attr-title">Verdict Tier:</span><span className={`badge ${isAlert ? 'badge-danger' : isSuspicious ? 'badge-warning' : 'badge-safe'} text-xs`}>{verdict}</span></div>
+            <div className="attr-row"><span className="attr-title">Money / Manipulation:</span><span className="text-warning font-bold">SUSPICIOUS (40–69%)</span></div>
+            <div className="attr-row"><span className="attr-title">Criminal / Threat / OTP:</span><span className="text-danger font-bold">ALERT (70–100%)</span></div>
           </div>
         </div>
       </div>
+
+      {segments.length > 0 && (
+        <div className="flagged-phrases-container">
+          <div className="phrases-header-row">
+            <span className="phrases-heading flex-center gap-1 text-accent" style={{ color: 'var(--accent-blue)' }}>
+              <Clock size={14} /><span>Timestamped Dialogue Segments ({segments.length})</span>
+            </span>
+          </div>
+          <div className="phrases-chips-grid">
+            {segments.map((seg, idx) => (
+              <div key={idx} className="phrase-chip-card clay-inset" style={{ borderLeftColor: seg.verdict === 'ALERT' ? '#ef4444' : seg.verdict === 'SUSPICIOUS' ? '#f59e0b' : '#22c55e' }}>
+                <div className="phrase-chip-top">
+                  <span className="mono-metric font-bold text-xs">[{seg.time_range}]</span>
+                  <span className={`badge ${seg.verdict === 'ALERT' ? 'badge-danger' : seg.verdict === 'SUSPICIOUS' ? 'badge-warning' : 'badge-safe'} text-xs`}>
+                    {seg.verdict} ({seg.risk_score}%)
+                  </span>
+                </div>
+                <p className="phrase-desc text-xs">{seg.text}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {phrases.length > 0 && (
         <div className="flagged-phrases-container">
           <div className="phrases-header-row">
             <span className="phrases-heading flex-center gap-1">
               <AlertOctagon size={14} className="text-danger" />
-              <span>Suspicious Words / Phrases Detected ({phrases.length})</span>
+              <span>Flagged Phrases ({phrases.length})</span>
             </span>
           </div>
           <div className="phrases-chips-grid">
             {phrases.map((item, idx) => (
-              <div key={idx} className="phrase-chip-card clay-inset">
+              <div key={idx} className="phrase-chip-card clay-inset" style={{ borderLeftColor: item.severity === 'ALERT' ? '#ef4444' : '#f59e0b' }}>
                 <div className="phrase-chip-top">
-                  <span className="phrase-quote font-bold text-danger">&ldquo;{item.phrase}&rdquo;</span>
-                  <span className={`badge ${item.severity === 'CRITICAL' ? 'badge-danger' : 'badge-warning'} text-xs`}>
-                    {item.category}
-                  </span>
+                  <span className={`phrase-quote font-bold ${item.severity === 'ALERT' ? 'text-danger' : 'text-warning'}`}>&ldquo;{item.phrase}&rdquo;</span>
+                  <span className={`badge ${item.severity === 'ALERT' ? 'badge-danger' : 'badge-warning'} text-xs`}>{item.severity}: {item.category}</span>
                 </div>
                 <p className="phrase-desc text-dim text-xs">{item.description}</p>
               </div>
@@ -116,10 +107,7 @@ export function SpeechTranscriptPanel({ speechAnalysis, modelMode = 'acoustic_on
 
       {reasoning && (
         <div className="cross-modal-reasoning-box clay-inset">
-          <div className="reasoning-header">
-            <ShieldAlert size={14} className="text-accent" />
-            <span className="font-semibold text-xs text-accent">Simple Context Evaluation</span>
-          </div>
+          <div className="reasoning-header"><ShieldAlert size={14} className="text-accent" /><span className="font-semibold text-xs text-accent">LLM Context Evaluation</span></div>
           <p className="reasoning-body text-xs text-dim">{reasoning}</p>
         </div>
       )}

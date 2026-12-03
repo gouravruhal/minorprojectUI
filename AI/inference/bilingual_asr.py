@@ -1,0 +1,113 @@
+"""
+Zero-Disk Bilingual Chunked Speech-to-Text Engine (English, Hindi & Hinglish).
+Transcribes short 2-8s mic slices or slices long 20-30s+ audio/video tracks
+into overlapping 7.5s windows so every spoken word is captured with timestamps.
+"""
+import io
+from typing import Dict, Any, List
+import numpy as np
+import soundfile as sf
+import speech_recognition as sr
+
+def _normalize_slice(samples: np.ndarray) -> np.ndarray:
+    peak = float(np.max(np.abs(samples))) if len(samples) else 0.0
+    if 0.006 < peak < 0.75:
+        return np.clip(samples * (0.85 / peak), -1.0, 1.0).astype(np.float32)
+    return samples.astype(np.float32)
+
+def _merge_overlap_words(prev_text: str, next_text: str) -> str:
+    """Merges consecutive chunks while trimming 1-2 duplicated boundary words."""
+    if not prev_text:
+        return next_text
+    if not next_text:
+        return prev_text
+    p_words = prev_text.split()
+    n_words = next_text.split()
+    max_ov = min(3, len(p_words), len(n_words))
+    overlap = 0
+    for k in range(max_ov, 0, -1):
+        if [w.lower() for w in p_words[-k:]] == [w.lower() for w in n_words[:k]]:
+            overlap = k
+            break
+    return " ".join(p_words + n_words[overlap:]).strip()
+
+class BilingualChunkedASR:
+    """In-memory ASR supporting live mic windows and full 20-30s+ video tracks."""
+
+    def __init__(self, target_sr: int = 16000):
+        self.sr = target_sr
+        self.recognizer = sr.Recognizer()
+        self.recognizer.energy_threshold = 180
+        self.recognizer.dynamic_energy_threshold = True
+
+    def transcribe_chunk(self, mono_16k: np.ndarray, classifier=None) -> str:
+        """Transcribes one <= 9s mono 16kHz numpy array using en-IN and adaptive hi-IN."""
+        rms = float(np.sqrt(np.mean(mono_16k ** 2) + 1e-12)) if len(mono_16k) else 0.0
+        if rms < 0.003 or len(mono_16k) < int(0.35 * self.sr):
+            return ""
+
+        norm = _normalize_slice(mono_16k)
+        buf = io.BytesIO()
+        sf.write(buf, norm, self.sr, format="WAV", subtype="PCM_16")
+        buf.seek(0)
+
+        en_text, hi_text = "", ""
+        try:
+            with sr.AudioFile(buf) as src:
+                audio = self.recognizer.record(src)
+            try:
+                en_text = self.recognizer.recognize_google(audio, language="en-IN").strip()
+            except Exception:
+                en_text = ""
+
+            if not en_text or len(en_text.split()) < 4:
+                try:
+                    hi_text = self.recognizer.recognize_google(audio, language="hi-IN").strip()
+                except Exception:
+                    hi_text = ""
+        except Exception:
+            return ""
+
+        if en_text and hi_text and classifier is not None and classifier.is_trained:
+            ep = 1.0 - classifier.predict_probs(en_text)["p_safe"]
+            hp = 1.0 - classifier.predict_probs(hi_text)["p_safe"]
+            if hp > ep + 0.12 or len(hi_text.split()) > len(en_text.split()) + 1:
+                return hi_text
+        return en_text or hi_text
+
+    def transcribe_waveform_with_segments(
+        self, mono_16k: np.ndarray, classifier=None, chunk_sec: float = 7.5, hop_sec: float = 7.0
+    ) -> Dict[str, Any]:
+        """Captures full verbatim transcript and timestamped segments for long audio/video."""
+        total_samples = len(mono_16k)
+        if total_samples == 0:
+            return {"transcript": "", "segments": []}
+
+        duration_sec = total_samples / float(self.sr)
+        if duration_sec <= 9.0:
+            txt = self.transcribe_chunk(mono_16k, classifier=classifier)
+            segs = [{"time_range": f"00:00 - 00:{int(round(duration_sec)):02d}", "text": txt}] if txt else []
+            return {"transcript": txt, "segments": segs}
+
+        win_len = int(chunk_sec * self.sr)
+        hop_len = int(hop_sec * self.sr)
+        segments: List[Dict[str, Any]] = []
+        full_transcript = ""
+
+        start = 0
+        while start < total_samples:
+            end = min(total_samples, start + win_len)
+            chunk = mono_16k[start:end]
+            txt = self.transcribe_chunk(chunk, classifier=classifier)
+            if txt:
+                s_sec, e_sec = int(start // self.sr), int(np.ceil(end / self.sr))
+                t_range = f"{s_sec // 60:02d}:{s_sec % 60:02d} - {e_sec // 60:02d}:{e_sec % 60:02d}"
+                segments.append({"time_range": t_range, "start_sec": s_sec, "end_sec": e_sec, "text": txt})
+                full_transcript = _merge_overlap_words(full_transcript, txt)
+            if end >= total_samples:
+                break
+            start += hop_len
+
+        return {"transcript": full_transcript, "segments": segments}
+
+bilingual_asr = BilingualChunkedASR(target_sr=16000)

@@ -11,6 +11,8 @@ export function AggregatedVerdictBanner({ result }) {
   const peak = result.peak_segment;
   const biometrics = result.speaker_verification;
   const speech = result.speech_text_analysis;
+  const mode = result.analysis_mode || 'acoustic_only';
+  const isContextOnly = mode === 'context_llm_only' || mode === 'context';
   const voiceRisk = result.voice_detection_risk;
   const contextRisk = result.context_detection_risk;
 
@@ -25,9 +27,13 @@ export function AggregatedVerdictBanner({ result }) {
     return 'tier-low';
   };
 
-  const plainVerdict = (speech?.enabled && (contextRisk ?? 0) >= 65 && (voiceRisk ?? 0) < 55)
-    ? 'Suspicious Spoken Words / Fraud Context Detected'
-    : (isCritical ? 'High-Risk AI Voice / Fraud Alert Detected' : isHigh ? 'Caution: Moderate Risk Detected' : 'Safe: Verified Human Voice');
+  const cVerdict = speech?.context_verdict || (isCritical ? 'ALERT' : isHigh ? 'SUSPICIOUS' : 'SAFE');
+  const displayTier = isContextOnly ? cVerdict : tier;
+  const plainVerdict = isContextOnly
+    ? (cVerdict === 'ALERT' ? 'ALERT: Criminal, Threat, or Fraud Words Detected' : cVerdict === 'SUSPICIOUS' ? 'SUSPICIOUS: Money Asking or Manipulation Detected' : 'SAFE: Spoken Context Appears Normal')
+    : (speech?.enabled && (contextRisk ?? 0) >= 65 && (voiceRisk ?? 0) < 55)
+    ? (cVerdict === 'ALERT' ? 'ALERT: High-Risk Criminal / Fraud Words Detected' : 'SUSPICIOUS: Money / Manipulation Cues Detected')
+    : (isCritical ? 'ALERT: High-Risk AI Voice / Threat Detected' : isHigh ? 'SUSPICIOUS: Moderate Threat Detected' : 'SAFE: Verified Human Voice');
 
   return (
     <div className={`aggregated-banner-card card animate-fade-in ${getTierBadgeClass()}`}>
@@ -43,18 +49,18 @@ export function AggregatedVerdictBanner({ result }) {
             )}
           </div>
           <div>
-            <div className="banner-eyebrow">UNIFIED RISK &amp; ALERT VERDICT</div>
+            <div className="banner-eyebrow">{isContextOnly ? 'CONTEXT ANALYSIS VERDICT' : mode === 'acoustic_only' ? 'VOICE ANALYSIS VERDICT' : 'UNIFIED VOICE + CONTEXT VERDICT'}</div>
             <h3 className="banner-title">{plainVerdict}</h3>
           </div>
         </div>
 
         <div className="banner-score-group">
           <div className="score-block">
-            <span className="score-label">AGGREGATED RISK</span>
+            <span className="score-label">{isContextOnly ? 'CONTEXT RISK' : 'RISK SCORE'}</span>
             <span className="score-val">{risk}%</span>
           </div>
           <div className="score-badge-wrap">
-            <span className={`threat-badge ${getTierBadgeClass()}`}>{tier}</span>
+            <span className={`threat-badge ${getTierBadgeClass()}`}>{displayTier}</span>
           </div>
         </div>
       </div>

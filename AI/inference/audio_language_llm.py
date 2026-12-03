@@ -1,189 +1,183 @@
 """
-VoiceShield AI Bilingual Audio-Language & Trained Context Analysis Engine.
-Performs in-memory bilingual Speech-to-Text (English, Hindi & Hinglish),
-trained Ensemble NLP classification, suspicious phrase scanning, and plain reasoning.
+VoiceShield AI 3-Class Bilingual Context & Hugging Face LLM Analyzer.
+Uses chunked ASR for full 20-30s video/audio transcripts, a 3-model ensemble
+(LR + LinearSVC + Neural MLP), and Hugging Face Inference LLM to classify speech:
+SAFE (0-39%) | SUSPICIOUS - Money/Manipulation (40-69%) | ALERT - Criminal/Fraud (70-100%).
 """
-import io, os, re
+import os, re
 from typing import Dict, Any, List, Optional
 import numpy as np
-import soundfile as sf
-import speech_recognition as sr
-from AI.models.context_classifier import TrainedContextClassifier
+from huggingface_hub import InferenceClient
 
-FRAUD_PHRASE_PATTERNS = [
-    {"category": "FINANCIAL_COERCION", "severity": "CRITICAL", "weight": 35.0,
-     "regex": r"(wire transfer|transfer funds|send money|rtgs|neft|upi|new account|beneficiary|urgent payment|emergency fund|paise bhejo|पैसे भेजो|ट्रांसफर|फंड ट्रांसफर|खाते में पैसे|पेमेंट)",
-     "description": "Demand for immediate money transfer or beneficiary switch"},
-    {"category": "URGENCY_MANIPULATION", "severity": "HIGH", "weight": 25.0,
-     "regex": r"(immediately|right now|urgent|hurry|do not wait|asap|critical deadline|keep this quiet|turant|jaldi|block ho jayega|तुरंत|जल्दी|बंद हो जाएगा|फ्रीज|किसी को मत बताना|गुप्त)",
-     "description": "Urgency or secrecy pressure preventing secondary verification"},
-    {"category": "CREDENTIAL_HARVESTING", "severity": "CRITICAL", "weight": 40.0,
-     "regex": r"(otp|passcode|password|atm pin|upi pin|cvv|security code|verification code|anydesk|teamviewer|disable mfa|otp batao|ओटीपी|एटीएम पिन|यूपीआई पिन|पासवर्ड|सीवीवी|वेरिफिकेशन कोड|एनीडेस्क|केवाईसी)",
-     "description": "Attempted theft of OTP, PIN, password, CVV, KYC, or remote access"},
-    {"category": "IMPERSONATION_CLAIM", "severity": "HIGH", "weight": 25.0,
-     "regex": r"(this is (rajesh|anita|vikram|the ceo|the cfo|police|cyber crime)|calling on behalf of|digital arrest|मैं.*सीईओ|सीएफओ|पुलिस|साइबर क्राइम|डिजिटल अरेस्ट|कस्टम विभाग)",
-     "description": "Claiming executive, police, or bank authority to compel action"}
+from AI.configs.inference_config import HF_DEFAULT_LLM_MODEL, HF_API_TOKEN
+from AI.inference.bilingual_asr import bilingual_asr
+from AI.models.context_classifier import TrainedContextClassifier
+from AI.preprocessing.audio_normalizer import decode_audio_bytes, to_mono_16k
+
+MONEY_MANIPULATION_PATTERNS = [
+    {"category": "MONEY_REQUEST", "tier": "SUSPICIOUS", "regex": r"(send me money|send money|transfer money|transfer funds|give me.*rupees|lend me|five thousand|ten thousand|fifty thousand|upi|google pay|phonepe|paytm|neft|rtgs|cash|payment|paise bhejo|पैसे भेजो|रुपये भेज|पेमेंट|उधार|यूपीआई)"},
+    {"category": "MANIPULATION_PRESSURE", "tier": "SUSPICIOUS", "regex": r"(keep this secret|keep it quiet|do not tell anyone|don't tell anyone|trust me|without asking|hurry up|time is running out|urgent favor|don't hang up|stuck at|किसी को मत बताना|गुप्त रखना|जल्दी करो|भरोसा रखो|bharosa rakho|kisi ko mat batana)"}
+]
+
+CRIMINAL_ALERT_PATTERNS = [
+    {"category": "CRIMINAL_THREAT", "tier": "ALERT", "regex": r"(kill|murder|kidnap|ransom|extortion|blackmail|bomb|gun|weapon|drugs|illegal|threaten|hurt you|bail|arrest warrant|jail|police case|जान से मार|मार दूंगा|किडनैप|फिरौती|ब्लैकमेल|धमकी|हथियार|अवैध|गिरफ्तार|maar dunga|dhamki|firauti)"},
+    {"category": "CYBERCRIME_CREDENTIAL_THEFT", "tier": "ALERT", "regex": r"(otp|atm pin|upi pin|cvv|password|passcode|hack|steal|scam|fraud|digital arrest|cyber crime|cyber police|anydesk|teamviewer|disable mfa|ओटीपी|एटीएम पिन|यूपीआई पिन|पासवर्ड|सीवीवी|डिजिटल अरेस्ट|साइबर क्राइम|हैक|चोरी)"}
 ]
 
 class AudioLanguageLLM:
-    """Multi-Modal Bilingual Speech-to-Text & Trained Context Threat Reasoner."""
+    """Multi-Modal 3-Class Context Classifier + Chunked Bilingual ASR + HF LLM."""
 
     def __init__(self):
-        self.recognizer = sr.Recognizer()
-        self.recognizer.energy_threshold = 200
-        self.recognizer.dynamic_energy_threshold = True
         self.classifier = TrainedContextClassifier()
         ckpt = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "checkpoints", "context_classifier_trained.joblib")
         self.classifier.load(ckpt)
 
-    def _normalize_wav_bytes(self, wav_bytes: bytes) -> bytes:
-        try:
-            data, sr_rate = sf.read(io.BytesIO(wav_bytes), dtype="float32")
-            if data.ndim > 1:
-                data = np.mean(data, axis=1)
-            peak = float(np.max(np.abs(data))) if len(data) else 0.0
-            if 0.008 < peak < 0.72:
-                data = np.clip(data * (0.82 / peak), -1.0, 1.0)
-            out = io.BytesIO()
-            sf.write(out, data, sr_rate, format="WAV", subtype="PCM_16")
-            return out.getvalue()
-        except Exception:
-            return wav_bytes
-
-    def transcribe_audio_bytes(self, wav_bytes: bytes) -> str:
-        """Zero-disk bilingual ASR: tries en-IN (English+Hinglish) and hi-IN (Hindi Devanagari)."""
-        norm_bytes = self._normalize_wav_bytes(wav_bytes)
-        en_text, hi_text = "", ""
-        try:
-            with sr.AudioFile(io.BytesIO(norm_bytes)) as src:
-                audio = self.recognizer.record(src)
-            try:
-                en_text = self.recognizer.recognize_google(audio, language="en-IN").strip()
-            except Exception:
-                en_text = ""
-
-            # Also run hi-IN when en-IN failed OR returned very few/uncertain tokens
-            if not en_text or len(en_text.split()) < 4:
-                try:
-                    hi_text = self.recognizer.recognize_google(audio, language="hi-IN").strip()
-                except Exception:
-                    hi_text = ""
-        except Exception:
-            return ""
-
-        if en_text and hi_text:
-            en_prob = self.classifier.predict_proba(en_text) if self.classifier.is_trained else 0.0
-            hi_prob = self.classifier.predict_proba(hi_text) if self.classifier.is_trained else 0.0
-            # Keep whichever captures higher semantic clarity or fuse code-mixed cues
-            if hi_prob > en_prob + 0.15 or len(hi_text.split()) > len(en_text.split()) + 1:
-                return hi_text
-            return en_text
-        return en_text or hi_text
-
-    def transcribe_waveform(self, waveform: np.ndarray, sr_rate: int = 16000) -> str:
-        try:
-            buf = io.BytesIO()
-            sf.write(buf, waveform, sr_rate, format="WAV", subtype="PCM_16")
-            return self.transcribe_audio_bytes(buf.getvalue())
-        except Exception:
-            return ""
-
-    def extract_suspicious_phrases(self, text: str) -> List[Dict[str, Any]]:
-        """Extracts English, Hindi Devanagari, and Hinglish fraud phrases + ML n-gram tokens."""
-        if not text:
-            return []
+    def _scan_phrases(self, text: str) -> Dict[str, Any]:
+        lowered = (text or "").lower()
         found, seen = [], set()
-        lowered = text.lower()
-        for p in FRAUD_PHRASE_PATTERNS:
-            for m in re.finditer(p["regex"], lowered):
-                phrase = m.group(0).strip()
-                if phrase and phrase not in seen:
-                    seen.add(phrase)
-                    found.append({
-                        "phrase": phrase, "category": p["category"], "severity": p["severity"],
-                        "weight": p["weight"], "description": p["description"]
-                    })
+        has_criminal, has_suspicious = False, False
 
-        if self.classifier.is_trained and self.classifier.predict_proba(text) >= 0.40:
-            for tok, weight in self.classifier.explain_tokens(text, top_k=4):
+        for p in CRIMINAL_ALERT_PATTERNS:
+            for m in re.finditer(p["regex"], lowered):
+                phr = m.group(0).strip()
+                if phr and phr not in seen:
+                    seen.add(phr)
+                    has_criminal = True
+                    found.append({"phrase": phr, "category": p["category"], "severity": "ALERT", "description": "Criminal, threat, cybercrime, or credential-theft expression"})
+
+        for p in MONEY_MANIPULATION_PATTERNS:
+            for m in re.finditer(p["regex"], lowered):
+                phr = m.group(0).strip()
+                if phr and phr not in seen:
+                    seen.add(phr)
+                    has_suspicious = True
+                    found.append({"phrase": phr, "category": p["category"], "severity": "SUSPICIOUS", "description": "Money solicitation or psychological manipulation cue"})
+
+        if self.classifier.is_trained:
+            for tok, weight, cls_id in self.classifier.explain_tokens(text, top_k=4):
                 if not any(tok in s or s in tok for s in seen):
                     seen.add(tok)
                     found.append({
-                        "phrase": tok, "category": "CONTEXT_ML_SIGNAL",
-                        "severity": "HIGH" if weight >= 0.35 else "MEDIUM",
-                        "weight": round(min(32.0, weight * 45.0), 1),
-                        "description": "Trained Bilingual Context Model flagged suspicious word/phrase"
+                        "phrase": tok, "category": "CONTEXT_ML_TOKEN",
+                        "severity": "ALERT" if cls_id == 2 else "SUSPICIOUS",
+                        "description": "Multi-model ensemble flagged context keyword"
                     })
-        return found
+        return {"phrases": found, "has_criminal": has_criminal, "has_suspicious": has_suspicious}
+
+    def _score_utterance(self, text: str) -> Dict[str, Any]:
+        """Classifies one utterance cleanly into SAFE (0-39), SUSPICIOUS (40-69), ALERT (70-100)."""
+        clean = (text or "").strip()
+        if not clean:
+            return {"verdict": "SAFE", "score": 0.0, "phrases": [], "probs": {"p_safe": 1.0, "p_suspicious": 0.0, "p_alert": 0.0}}
+
+        scan = self._scan_phrases(clean)
+        probs = self.classifier.predict_probs(clean) if self.classifier.is_trained else {"p_safe": 0.9, "p_suspicious": 0.05, "p_alert": 0.05, "pred_class": 0}
+        p_safe, p_susp, p_alert, pred_cls = probs["p_safe"], probs["p_suspicious"], probs["p_alert"], probs["pred_class"]
+
+        if scan["has_criminal"] or pred_cls == 2 or p_alert >= 0.45:
+            verdict = "ALERT"
+            score = round(float(np.clip(74.0 + 24.0 * max(p_alert, 0.45), 74.0, 99.0)), 1)
+        elif scan["has_suspicious"] or pred_cls == 1 or p_susp >= 0.42:
+            verdict = "SUSPICIOUS"
+            score = round(float(np.clip(44.0 + 23.0 * max(p_susp, 0.35), 42.0, 68.5)), 1)
+        else:
+            verdict = "SAFE"
+            score = round(float(np.clip((1.0 - p_safe) * 34.0, 0.0, 34.0)), 1)
+
+        return {"verdict": verdict, "score": score, "phrases": scan["phrases"], "probs": probs}
+
+    def _hf_llm_audit(self, transcript: str, verdict: str, score: float, phrases: List[Dict[str, Any]]) -> Optional[str]:
+        if not HF_API_TOKEN or not transcript:
+            return None
+        try:
+            client = InferenceClient(token=HF_API_TOKEN)
+            prompt = (
+                f"Analyze this call transcript as a fraud & safety expert.\n"
+                f"Transcript: \"{transcript[:500]}\"\nDetected Tier: {verdict} ({score}% risk).\n"
+                f"In 2 simple sentences explain why this speech is SAFE, SUSPICIOUS (asking money/manipulation), or ALERT (criminal/fraud)."
+            )
+            out = client.text_generation(prompt=prompt, model=HF_DEFAULT_LLM_MODEL, max_new_tokens=110, temperature=0.2)
+            return out.strip()
+        except Exception:
+            return None
 
     def analyze_text(
-        self, transcript: str, claimed_vip: Optional[str] = None,
-        vip_verification: Optional[Dict[str, Any]] = None, acoustic_prob: float = 0.0
+        self, transcript: str, utterance_segments: Optional[List[Dict[str, Any]]] = None,
+        claimed_vip: Optional[str] = None, vip_verification: Optional[Dict[str, Any]] = None, acoustic_prob: float = 0.0
     ) -> Dict[str, Any]:
-        clean_text = (transcript or "").strip()
-        has_speech = bool(clean_text)
-        flagged = self.extract_suspicious_phrases(clean_text) if has_speech else []
+        clean = (transcript or "").strip()
+        has_speech = bool(clean)
+        scored = self._score_utterance(clean)
 
-        ml_prob = (self.classifier.predict_proba(clean_text) * 100.0) if (has_speech and self.classifier.is_trained) else 0.0
-        phrase_score = float(np.clip(sum(item["weight"] for item in flagged), 0.0, 100.0))
+        analyzed_segs = []
+        max_seg_score, max_seg_verdict = scored["score"], scored["verdict"]
+        for seg in (utterance_segments or []):
+            s_eval = self._score_utterance(seg.get("text", ""))
+            if s_eval["score"] > max_seg_score:
+                max_seg_score, max_seg_verdict = s_eval["score"], s_eval["verdict"]
+            analyzed_segs.append({
+                "time_range": seg.get("time_range", "00:00"),
+                "text": seg.get("text", ""),
+                "verdict": s_eval["verdict"],
+                "risk_score": s_eval["score"],
+                "detected_phrases": s_eval["phrases"]
+            })
+
+        final_score = max(scored["score"], max_seg_score) if analyzed_segs else scored["score"]
+        verdict = "ALERT" if (scored["verdict"] == "ALERT" or max_seg_verdict == "ALERT" or final_score >= 70.0) else (
+            "SUSPICIOUS" if (scored["verdict"] == "SUSPICIOUS" or max_seg_verdict == "SUSPICIOUS" or final_score >= 40.0) else "SAFE"
+        )
+        p = scored["probs"]
+        lang = "Hindi / Mixed" if re.search(r"[\u0900-\u097F]", clean) else ("English / Mixed" if has_speech else "Pending")
+        hf_note = self._hf_llm_audit(clean, verdict, final_score, scored["phrases"])
+        kw = ", ".join([f"'{x['phrase']}'" for x in scored["phrases"][:5]])
 
         if not has_speech:
-            semantic_score = 0.0
-        elif flagged or ml_prob >= 55.0:
-            semantic_score = max(ml_prob, phrase_score)
+            reasoning = "No spoken words recognized yet in this audio window."
+        elif hf_note:
+            reasoning = hf_note
+        elif verdict == "ALERT":
+            reasoning = f"ALERT ({final_score}% Context Risk): Criminal, threat, or credential-theft words detected ({kw or 'high-severity threat'}). Immediate alert triggered."
+        elif verdict == "SUSPICIOUS":
+            reasoning = f"SUSPICIOUS ({final_score}% Context Risk): Speaker appears to ask for money or use manipulative pressure ({kw or 'persuasive money demand'})."
         else:
-            semantic_score = 0.75 * ml_prob + 0.25 * phrase_score
-        semantic_score = float(np.clip(semantic_score, 0.0, 100.0))
-
-        vip_ver = vip_verification or {}
-        match_pct = float(vip_ver.get("voiceprint_match_pct", 100.0 if not claimed_vip else 0.0))
-        is_imp = bool(vip_ver.get("impersonation_detected", False))
-        has_id_claim = any(p["category"] == "IMPERSONATION_CLAIM" for p in flagged)
-        impersonation_mismatch = bool(has_id_claim and (match_pct < 70.0 or is_imp))
-        if impersonation_mismatch:
-            semantic_score = max(semantic_score, 85.0)
-
-        verdict = "CRITICAL" if semantic_score >= 70.0 else ("SUSPICIOUS" if semantic_score >= 40.0 else "SAFE")
-        spk_status = "VERIFIED_BIOMETRIC_MATCH" if match_pct >= 82.0 else ("CRITICAL_BIOMETRIC_MISMATCH" if (match_pct < 70.0 and claimed_vip) else "UNVERIFIED_VOICE")
-        detected_lang = "Hindi / Mixed" if re.search(r"[\u0900-\u097F]", clean_text) else ("English / Mixed" if has_speech else "Pending")
-        reasoning = self._build_reasoning(clean_text, flagged, semantic_score, verdict, impersonation_mismatch)
+            reasoning = f"SAFE ({final_score}% Context Risk): Spoken words appear completely normal with no money pressure, manipulation, or criminal words."
 
         return {
-            "enabled": True, "transcript": clean_text or "(No clear spoken words recognized in this audio window)",
-            "has_speech": has_speech, "detected_language": detected_lang,
-            "ml_context_score": round(ml_prob, 1), "semantic_threat_score": round(semantic_score, 1),
-            "context_verdict": verdict, "detected_phrases": flagged, "detected_phrases_count": len(flagged),
-            "impersonation_claim_detected": impersonation_mismatch,
-            "speaker_attribution": {
-                "claimed_identity": claimed_vip or "Detected Live Speaker", "biometric_status": spk_status,
-                "voiceprint_match_pct": round(match_pct, 1), "impersonation_mismatch": impersonation_mismatch
-            },
+            "enabled": True, "has_speech": has_speech, "detected_language": lang,
+            "transcript": clean or "(No clear spoken words detected)",
+            "utterance_segments": analyzed_segs,
+            "semantic_threat_score": round(final_score, 1),
+            "context_verdict": verdict,
+            "class_probabilities": {"safe_pct": round(p["p_safe"] * 100, 1), "suspicious_pct": round(p["p_suspicious"] * 100, 1), "alert_pct": round(p["p_alert"] * 100, 1)},
+            "ml_context_score": round((p["p_suspicious"] + p["p_alert"]) * 100, 1),
+            "detected_phrases": scored["phrases"], "detected_phrases_count": len(scored["phrases"]),
+            "impersonation_claim_detected": False,
+            "speaker_attribution": {"claimed_identity": claimed_vip or "Spoken Audio Speaker", "biometric_status": "VOICE_ONLY_OR_FUSED", "voiceprint_match_pct": 100.0},
+            "model_used": f"Multi-Model (LR+SVM+MLP) + {HF_DEFAULT_LLM_MODEL}" if HF_API_TOKEN else "Multi-Model 3-Class Ensemble (LR+SVM+MLP) + HF Datasets",
             "llm_reasoning": reasoning
         }
 
     def analyze(
-        self, audio_input: Any, sr_rate: int = 16000, claimed_vip: Optional[str] = None,
-        vip_verification: Optional[Dict[str, Any]] = None, acoustic_prob: float = 0.0,
-        override_transcript: Optional[str] = None
+        self, audio_input: Any, sr_rate: int = 16000, filename: Optional[str] = None,
+        claimed_vip: Optional[str] = None, vip_verification: Optional[Dict[str, Any]] = None,
+        acoustic_prob: float = 0.0, override_transcript: Optional[str] = None
     ) -> Dict[str, Any]:
         if override_transcript is not None:
-            transcript = override_transcript
-        elif isinstance(audio_input, bytes):
-            transcript = self.transcribe_audio_bytes(audio_input)
-        elif isinstance(audio_input, np.ndarray):
-            transcript = self.transcribe_waveform(audio_input, sr_rate)
+            return self.analyze_text(override_transcript, claimed_vip=claimed_vip, vip_verification=vip_verification, acoustic_prob=acoustic_prob)
+
+        utterance_segments = []
+        if isinstance(audio_input, bytes) and len(audio_input) > 0:
+            raw, sr = decode_audio_bytes(audio_input, filename=filename)
+            mono_16k = to_mono_16k(raw, sr)
+            res = bilingual_asr.transcribe_waveform_with_segments(mono_16k, classifier=self.classifier)
+            transcript, utterance_segments = res["transcript"], res["segments"]
+        elif isinstance(audio_input, np.ndarray) and len(audio_input) > 0:
+            mono_16k = to_mono_16k(audio_input, sr_rate)
+            res = bilingual_asr.transcribe_waveform_with_segments(mono_16k, classifier=self.classifier)
+            transcript, utterance_segments = res["transcript"], res["segments"]
         else:
             transcript = ""
-        return self.analyze_text(transcript, claimed_vip=claimed_vip, vip_verification=vip_verification, acoustic_prob=acoustic_prob)
-
-    def _build_reasoning(self, transcript: str, phrases: List[Dict[str, Any]], score: float, verdict: str, imp_mismatch: bool) -> str:
-        if not transcript:
-            return "No spoken words recognized yet. Speak clearly into the microphone or upload speech audio."
-        kw = ", ".join([f"'{p['phrase']}'" for p in phrases[:4]])
-        if verdict == "CRITICAL" or imp_mismatch:
-            return f"ALERT ({round(score, 1)}% Context Risk): High-risk suspicious words detected ({kw or 'fraud/coercion phrasing'}). Immediate caution recommended."
-        if verdict == "SUSPICIOUS":
-            return f"CAUTION ({round(score, 1)}% Context Risk): Potentially suspicious phrasing found ({kw}). Verify caller before proceeding."
-        return f"SAFE ({round(score, 1)}% Context Risk): Spoken words appear safe ('{transcript[:70]}') with no fraud or urgency pressure."
+        return self.analyze_text(transcript, utterance_segments=utterance_segments, claimed_vip=claimed_vip, vip_verification=vip_verification, acoustic_prob=acoustic_prob)
 
 audio_language_llm = AudioLanguageLLM()

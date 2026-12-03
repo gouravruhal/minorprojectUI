@@ -1,7 +1,5 @@
 """
-Forensic Stream & Real-Time Call Analysis Service.
-Coordinates AudioPreprocessor, UnifiedForensicFeatureExtractor, ForensicDetectionModel,
-VIP Speaker Verifier, Trained Context LLM, and ForensicRiskEngine.
+Forensic Stream & Real-Time Call Analysis Service (Acoustic, Context LLM, or Dual Mode).
 """
 from typing import Dict, Any, Optional, Tuple
 import os, time, uuid
@@ -30,10 +28,7 @@ class ForensicStreamService:
         self.model = ForensicDetectionModel(prosody_dim=12, embedding_dim=128)
         self.active_calls: Dict[str, Dict[str, Any]] = {}
 
-        ckpt_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-            "AI", "checkpoints", "forensic_model_trained.pt"
-        )
+        ckpt_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), "AI", "checkpoints", "forensic_model_trained.pt")
         if os.path.exists(ckpt_path):
             try:
                 ckpt = torch.load(ckpt_path, map_location="cpu")
@@ -71,30 +66,47 @@ class ForensicStreamService:
 
     def analyze_full_call(self, contents: bytes, filename: Optional[str] = None, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         t_start = time.perf_counter()
-        raw_samples, sr = decode_audio_bytes(contents)
+        raw_samples, sr = decode_audio_bytes(contents, filename=filename)
         sanitized = self.preprocessor.sanitize(raw_samples, orig_sr=sr)
-        duration_sec = round(len(raw_samples) / float(sr), 2)
-        windows = self.preprocessor.strided_windows(sanitized, window_sec=4.0, hop_sec=2.0)
+        duration_sec = round(len(raw_samples) / float(sr), 2) if sr > 0 else 1.0
 
-        tracker = SpeakerConsistencyTracker()
-        risk_engine = ForensicRiskEngine()
-        segments = []
-        claimed_vip = (context or {}).get("claimed_vip") or (context or {}).get("claimed_identity")
-
+        mode = str((context or {}).get("model_mode", "acoustic_only")).lower()
         speech_intent = evaluate_speech_intent(
-            contents, sr=16000, claimed_vip=claimed_vip, context=context
+            sanitized, sr=16000, filename=filename,
+            claimed_vip=(context or {}).get("claimed_vip"), context=context
         )
 
+        # Strict isolation: if context_llm_only selected, skip Voice Deepfake CNN & DSP scoring
+        if mode in ("context", "llm", "context_llm_only"):
+            c_score = float(speech_intent.get("semantic_threat_score", 0.0))
+            verdict = speech_intent.get("context_verdict", "SAFE")
+            tier = "CRITICAL" if verdict == "ALERT" else ("WARN" if verdict == "SUSPICIOUS" else "SAFE")
+            action = "FREEZE_TRANSACTION" if tier == "CRITICAL" else ("REQUEST_CALLBACK" if tier == "WARN" else "CONTINUE_MONITORING")
+            agg = {
+                "final_risk_score": c_score, "final_threat_tier": tier, "action_recommendation": action,
+                "overall_spoof_prob": 0.0, "voice_detection_risk": None, "context_detection_risk": c_score,
+                "attributions": {}, "peak_segment": None
+            }
+            latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+            return build_and_save_report(
+                f"ANL-{uuid.uuid4().hex[:10].upper()}", filename or "media_recording",
+                duration_sec, latency_ms, agg, [], {"enrolled": False, "voice_swap_detected": False},
+                {"timeline_5s_intervals": [], "comparison_metrics": {}, "llm_risk_explanation": None, "metrics": {"duration_seconds": duration_sec}},
+                context, speech_intent
+            )
+
+        windows = self.preprocessor.strided_windows(sanitized, window_sec=4.0, hop_sec=2.0)
+        tracker, risk_engine, segments = SpeakerConsistencyTracker(), ForensicRiskEngine(), []
+        claimed_vip = (context or {}).get("claimed_vip") or (context or {}).get("claimed_identity")
         vip_res = {"impersonation_detected": False, "voiceprint_match_pct": 100.0}
+
         for idx, (chunk, s_sec, e_sec) in enumerate(windows):
             p_spoof, emb, attributions, prosody = self._infer_window(chunk)
             spk_res = tracker.update_with_chunk(emb, spoof_prob=p_spoof)
             vip_res = verify_against_vip(emb, claimed_vip_id=claimed_vip)
             spk_metrics = {
-                "voice_swap_detected": spk_res["voice_swap_detected"],
-                "speaker_drift": spk_res["speaker_drift"],
-                "impersonation_detected": vip_res["impersonation_detected"],
-                "voiceprint_match_pct": vip_res["voiceprint_match_pct"],
+                "voice_swap_detected": spk_res["voice_swap_detected"], "speaker_drift": spk_res["speaker_drift"],
+                "impersonation_detected": vip_res["impersonation_detected"], "voiceprint_match_pct": vip_res["voiceprint_match_pct"],
                 "claimed_vip": claimed_vip
             }
             r_res = risk_engine.compute_risk(
@@ -105,22 +117,11 @@ class ForensicStreamService:
                 "segment_index": idx, "start_sec": s_sec, "end_sec": e_sec,
                 "time_range": f"{int(s_sec//60):02d}:{int(s_sec%60):02d} - {int(e_sec//60):02d}:{int(e_sec%60):02d}",
                 "spoof_prob": round(p_spoof * 100.0, 1), "risk_score": r_res["risk_score"],
-                "voice_detection_risk": r_res["voice_detection_risk"],
-                "context_detection_risk": r_res["context_detection_risk"],
-                "analysis_mode": r_res["analysis_mode"],
-                "threat_tier": r_res["threat_tier"], "speaker_drift": spk_res["speaker_drift"],
-                "voice_swap_detected": spk_res["voice_swap_detected"],
-                "attributions": {
-                    "spectral_anomaly": round(attributions.get("spectral_score", 0.05) * 100.0, 1),
-                    "phase_discontinuity": round(attributions.get("phase_score", 0.04) * 100.0, 1),
-                    "prosodic_unnaturalness": round(attributions.get("prosodic_score", 0.06) * 100.0, 1)
-                },
-                "dsp_features": {
-                    "f0_pitch_hz": prosody.get("f0_mean", 135.0),
-                    "jitter_percent": prosody.get("jitter_ppq", 0.35),
-                    "shimmer_percent": prosody.get("shimmer_apq", 2.5),
-                    "pause_ratio": prosody.get("pause_ratio", 0.20)
-                }
+                "voice_detection_risk": r_res["voice_detection_risk"], "context_detection_risk": r_res["context_detection_risk"],
+                "analysis_mode": r_res["analysis_mode"], "threat_tier": r_res["threat_tier"],
+                "speaker_drift": spk_res["speaker_drift"], "voice_swap_detected": spk_res["voice_swap_detected"],
+                "attributions": {k: round(attributions.get(v, 0.05) * 100.0, 1) for k, v in [("spectral_anomaly", "spectral_score"), ("phase_discontinuity", "phase_score"), ("prosodic_unnaturalness", "prosodic_score")]},
+                "dsp_features": {"f0_pitch_hz": prosody.get("f0_mean", 135.0), "jitter_percent": prosody.get("jitter_ppq", 0.35), "shimmer_percent": prosody.get("shimmer_apq", 2.5), "pause_ratio": prosody.get("pause_ratio", 0.20)}
             })
 
         speaker_summary = {
@@ -130,21 +131,10 @@ class ForensicStreamService:
             "vip_verification": vip_res, "available_vips": get_enrolled_vip_catalog()
         }
         agg = aggregate_segments(segments, speaker_summary, context=context)
-        if is_context_mode_enabled(context) and speech_intent.get("has_speech"):
-            speech_intent = evaluate_speech_intent(
-                None, sr=16000, claimed_vip=claimed_vip, vip_verification=vip_res,
-                acoustic_prob=agg["overall_spoof_prob"], context=context,
-                override_transcript=speech_intent["transcript"]
-            )
-
-        ext = build_forensic_report_extensions(
-            sanitized, duration_sec, agg, infer_fn=lambda c: self._infer_window(c)[0],
-            speech_intent=speech_intent
-        )
-        latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+        ext = build_forensic_report_extensions(sanitized, duration_sec, agg, infer_fn=lambda c: self._infer_window(c)[0], speech_intent=speech_intent)
         return build_and_save_report(
-            f"ANL-{uuid.uuid4().hex[:10].upper()}", filename or "call_audio.wav",
-            duration_sec, latency_ms, agg, segments, speaker_summary, ext, context, speech_intent
+            f"ANL-{uuid.uuid4().hex[:10].upper()}", filename or "call_audio.wav", duration_sec,
+            round((time.perf_counter() - t_start) * 1000.0, 2), agg, segments, speaker_summary, ext, context, speech_intent
         )
 
     def process_stream_chunk(self, call_id: str, pcm_chunk: np.ndarray, sr: int = 16000) -> Optional[Dict[str, Any]]:
@@ -158,21 +148,33 @@ class ForensicStreamService:
 
         t0 = time.perf_counter()
         analysis_window = session["pcm_buffer"][-64000:]
+        mode = str(session["context"].get("model_mode", "acoustic_only")).lower()
+        speech_intent = evaluate_speech_intent(
+            analysis_window, sr=16000, context=session["context"], transcript_history=session["transcript_history"]
+        )
+
+        if mode in ("context", "llm", "context_llm_only"):
+            c_score = float(speech_intent.get("semantic_threat_score", 0.0))
+            v = speech_intent.get("context_verdict", "SAFE")
+            tier = "CRITICAL" if v == "ALERT" else ("WARN" if v == "SUSPICIOUS" else "SAFE")
+            action = "FREEZE_TRANSACTION" if tier == "CRITICAL" else ("REQUEST_CALLBACK" if tier == "WARN" else "CONTINUE_MONITORING")
+            session["frame_count"] += 1
+            session["pcm_buffer"] = session["pcm_buffer"][-32000:]
+            return {
+                "call_id": call_id, "frame_index": session["frame_count"], "timestamp_sec": round(session["frame_count"] * 1.5, 2),
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1), "threat_tier": tier,
+                "risk_score": c_score, "voice_detection_risk": None, "context_detection_risk": c_score,
+                "analysis_mode": "context_llm_only", "action": action, "voice_swap": False,
+                "speech_text_analysis": speech_intent
+            }
+
         waveform = self.preprocessor.temporal_framing(analysis_window, mode="eval")
         p_spoof, emb, attributions, prosody = self._infer_window(waveform)
         spk_res = session["speaker_tracker"].update_with_chunk(emb, spoof_prob=p_spoof)
         claimed_vip = session["context"].get("claimed_vip") or session["context"].get("claimed_identity")
         vip_res = verify_against_vip(emb, claimed_vip_id=claimed_vip)
-        spk_metrics = {
-            "voice_swap_detected": spk_res["voice_swap_detected"], "speaker_drift": spk_res["speaker_drift"],
-            "impersonation_detected": vip_res["impersonation_detected"], "voiceprint_match_pct": vip_res["voiceprint_match_pct"],
-            "claimed_vip": claimed_vip
-        }
+        spk_metrics = {"voice_swap_detected": spk_res["voice_swap_detected"], "speaker_drift": spk_res["speaker_drift"], "impersonation_detected": vip_res["impersonation_detected"], "voiceprint_match_pct": vip_res["voiceprint_match_pct"], "claimed_vip": claimed_vip}
 
-        speech_intent = evaluate_speech_intent(
-            analysis_window, sr=16000, claimed_vip=claimed_vip, vip_verification=vip_res,
-            acoustic_prob=p_spoof * 100.0, context=session["context"], transcript_history=session["transcript_history"]
-        )
         r_res = session["risk_engine"].compute_risk(
             spoof_prob=p_spoof, attributions=attributions, dsp_features=prosody,
             speaker_metrics=spk_metrics, context=session["context"], speech_analysis=speech_intent
@@ -187,11 +189,7 @@ class ForensicStreamService:
             "action": r_res["action_recommendation"], "voice_swap": spk_res["voice_swap_detected"],
             "speaker_status": vip_res["status"] if claimed_vip else spk_res["verification_status"],
             "vip_verification": vip_res, "risk_breakdown": r_res["risk_breakdown"], "speech_text_analysis": speech_intent,
-            "dsp_features": {
-                "f0_pitch_hz": prosody.get("f0_mean", 135.0), "jitter_percent": prosody.get("jitter_ppq", 0.35),
-                "shimmer_percent": prosody.get("shimmer_apq", 1.8), "pause_ratio": prosody.get("pause_ratio", 0.12),
-                "spectral_flatness": prosody.get("spectral_flatness", 0.015)
-            }
+            "dsp_features": {"f0_pitch_hz": prosody.get("f0_mean", 135.0), "jitter_percent": prosody.get("jitter_ppq", 0.35), "shimmer_percent": prosody.get("shimmer_apq", 1.8), "pause_ratio": prosody.get("pause_ratio", 0.12), "spectral_flatness": prosody.get("spectral_flatness", 0.015)}
         }
 
 forensic_stream_service = ForensicStreamService()

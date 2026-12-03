@@ -1,98 +1,97 @@
 """
-Unit tests for Trained Context Classifier, Audio-Language LLM, and Speech Intent.
-Verifies checkpoint training/loading, generalized ML classification on unseen text,
-suspicious phrase extraction, and default vs context-enabled forensic pipelines.
+Unit tests for 3-Class Multi-Model Context Classifier, Bilingual EN/HI/Hinglish Detection,
+Money/Manipulation (SUSPICIOUS) vs Criminal/Fraud (ALERT) discrimination, and Video/Long-Audio chunked ASR.
 """
 import os
 import sys
 import unittest
+import numpy as np
 
 root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if root_dir not in sys.path:
     sys.path.insert(0, root_dir)
 
 from AI.inference.audio_language_llm import audio_language_llm
+from AI.inference.bilingual_asr import bilingual_asr
 from backend.app.services.forensic_stream_service import forensic_stream_service
 
 DOWNLOADS_DIR = os.path.join(root_dir, "downloads")
 
 class TestAudioLanguageLLM(unittest.TestCase):
 
-    def test_trained_context_classifier_loaded_and_discriminates(self):
+    def test_3class_safe_vs_suspicious_vs_alert(self):
         self.assertTrue(audio_language_llm.classifier.is_trained)
-        scam = audio_language_llm.analyze_text(
-            "Hello share your six digit verification code and wire funds right now or your account closes"
+
+        # Class 0: Normal safe human self-introduction & chat
+        safe = audio_language_llm.analyze_text("hello my name is Gaurav and this is human voice")
+        self.assertEqual(safe["context_verdict"], "SAFE")
+        self.assertLess(safe["semantic_threat_score"], 40.0)
+
+        # Class 1: Asking money / manipulative pressure -> SUSPICIOUS (40-69%)
+        suspicious = audio_language_llm.analyze_text(
+            "Please send me five thousand rupees right now and keep this secret do not tell anyone"
         )
-        self.assertGreaterEqual(scam["ml_context_score"], 70.0)
-        self.assertGreaterEqual(scam["semantic_threat_score"], 70.0)
-        self.assertEqual(scam["context_verdict"], "CRITICAL")
+        self.assertEqual(suspicious["context_verdict"], "SUSPICIOUS")
+        self.assertGreaterEqual(suspicious["semantic_threat_score"], 40.0)
+        self.assertLess(suspicious["semantic_threat_score"], 70.0)
 
-        benign = audio_language_llm.analyze_text(
-            "Good morning everyone let us meet tomorrow afternoon to discuss the project design slides"
+        # Class 2: Criminal words / OTP theft / threats -> ALERT (>= 70%)
+        alert = audio_language_llm.analyze_text(
+            "Give me your OTP and ATM pin right now or I will blackmail and kidnap you"
         )
-        self.assertLess(benign["ml_context_score"], 35.0)
-        self.assertLess(benign["semantic_threat_score"], 40.0)
-        self.assertEqual(benign["context_verdict"], "SAFE")
+        self.assertEqual(alert["context_verdict"], "ALERT")
+        self.assertGreaterEqual(alert["semantic_threat_score"], 70.0)
 
-    def test_hindi_devanagari_and_hinglish_mixed_detection(self):
-        hindi_scam = audio_language_llm.analyze_text(
-            "आपका बैंक खाता अभी बंद हो जाएगा तुरंत अपना ओटीपी और एटीएम पिन बताइए"
-        )
-        self.assertGreaterEqual(hindi_scam["ml_context_score"], 70.0)
-        self.assertGreaterEqual(hindi_scam["semantic_threat_score"], 70.0)
-        self.assertEqual(hindi_scam["context_verdict"], "CRITICAL")
+    def test_hindi_devanagari_and_hinglish_3class(self):
+        hi_safe = audio_language_llm.analyze_text("नमस्ते मेरा नाम गौरव है कल सुबह ऑफिस में मीटिंग है")
+        self.assertEqual(hi_safe["context_verdict"], "SAFE")
 
-        hinglish_scam = audio_language_llm.analyze_text(
-            "bhai jaldi se anydesk download karo aur apna upi pin enter karo warna account block ho jayega"
-        )
-        self.assertGreaterEqual(hinglish_scam["ml_context_score"], 70.0)
-        self.assertGreaterEqual(hinglish_scam["semantic_threat_score"], 70.0)
-        self.assertEqual(hinglish_scam["context_verdict"], "CRITICAL")
+        hi_money = audio_language_llm.analyze_text("भाई अभी मुझे पांच हजार रुपये भेज दो किसी को मत बताना")
+        self.assertEqual(hi_money["context_verdict"], "SUSPICIOUS")
 
-        hindi_safe = audio_language_llm.analyze_text(
-            "नमस्ते कल सुबह दस बजे ऑफिस में मीटिंग है कृपया समय पर आएं"
-        )
-        self.assertLess(hindi_safe["ml_context_score"], 35.0)
-        self.assertLess(hindi_safe["semantic_threat_score"], 40.0)
-        self.assertEqual(hindi_safe["context_verdict"], "SAFE")
+        hi_crime = audio_language_llm.analyze_text("अगर फिरौती नहीं दी तो मैं तुझे जान से मार दूंगा और किडनैप करूंगा")
+        self.assertEqual(hi_crime["context_verdict"], "ALERT")
 
-        hinglish_safe = audio_language_llm.analyze_text(
-            "hello bhai kal office mein milte hain aur presentation discuss karenge"
-        )
-        self.assertLess(hinglish_safe["ml_context_score"], 35.0)
-        self.assertLess(hinglish_safe["semantic_threat_score"], 40.0)
-        self.assertEqual(hinglish_safe["context_verdict"], "SAFE")
+        mix_otp = audio_language_llm.analyze_text("bhai jaldi anydesk download karo aur otp batao warna digital arrest")
+        self.assertEqual(mix_otp["context_verdict"], "ALERT")
 
-    def test_suspicious_phrase_extraction(self):
-        text = "Hello, this is Rajesh. Please execute an urgent wire transfer of funds immediately. Send the OTP verification code."
-        phrases = audio_language_llm.extract_suspicious_phrases(text)
-        categories = [p["category"] for p in phrases]
-        self.assertIn("FINANCIAL_COERCION", categories)
-        self.assertIn("URGENCY_MANIPULATION", categories)
-        self.assertIn("CREDENTIAL_HARVESTING", categories)
-        self.assertIn("IMPERSONATION_CLAIM", categories)
+    def test_long_audio_chunking_structure(self):
+        sr = 16000
+        silent_25s = np.zeros(25 * sr, dtype=np.float32)
+        res = bilingual_asr.transcribe_waveform_with_segments(silent_25s)
+        self.assertIn("transcript", res)
+        self.assertIn("segments", res)
 
-    def test_default_voice_only_vs_context_enabled_pipeline(self):
+    def test_strict_mode_isolation_in_service(self):
         sample_path = os.path.join(DOWNLOADS_DIR, "human_indian_english_rajesh.wav")
         if os.path.exists(sample_path):
             with open(sample_path, "rb") as f:
                 data = f.read()
 
-            # Default mode: Voice Analysis Only
-            rep_default = forensic_stream_service.analyze_full_call(
-                data, filename="human_indian_english_rajesh.wav"
-            )
-            self.assertEqual(rep_default["analysis_mode"], "acoustic_only")
-            self.assertFalse(rep_default["speech_text_analysis"]["enabled"])
-            self.assertEqual(rep_default["context_detection_risk"], 0.0)
+            # 1. Voice Analysis Only (Default) -> context_detection_risk is None
+            rep_v = forensic_stream_service.analyze_full_call(data, filename="human_indian_english_rajesh.wav")
+            self.assertEqual(rep_v["analysis_mode"], "acoustic_only")
+            self.assertIsNotNone(rep_v["voice_detection_risk"])
+            self.assertIsNone(rep_v["context_detection_risk"])
+            self.assertFalse(rep_v["speech_text_analysis"]["enabled"])
 
-            # Combined mode: Voice + Context Analysis
-            rep_both = forensic_stream_service.analyze_full_call(
-                data, filename="human_indian_english_rajesh.wav",
-                context={"model_mode": "both"}
+            # 2. Context Analysis Only -> voice_detection_risk is None & no acoustic segments
+            rep_c = forensic_stream_service.analyze_full_call(
+                data, filename="human_indian_english_rajesh.wav", context={"model_mode": "context_llm_only"}
             )
-            self.assertEqual(rep_both["analysis_mode"], "both")
-            self.assertTrue(rep_both["speech_text_analysis"]["enabled"])
+            self.assertEqual(rep_c["analysis_mode"], "context_llm_only")
+            self.assertIsNone(rep_c["voice_detection_risk"])
+            self.assertIsNotNone(rep_c["context_detection_risk"])
+            self.assertEqual(rep_c["segments_count"], 0)
+
+            # 3. Both Models -> both Voice and Context populated
+            rep_b = forensic_stream_service.analyze_full_call(
+                data, filename="human_indian_english_rajesh.wav", context={"model_mode": "both"}
+            )
+            self.assertEqual(rep_b["analysis_mode"], "both")
+            self.assertIsNotNone(rep_b["voice_detection_risk"])
+            self.assertIsNotNone(rep_b["context_detection_risk"])
+            self.assertTrue(rep_b["speech_text_analysis"]["enabled"])
 
 if __name__ == "__main__":
     unittest.main()

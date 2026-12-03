@@ -1,10 +1,13 @@
 {
-  "train_samples": 840,
-  "val_samples": 210,
-  "accuracy": 1.0,
-  "precision": 1.0,
-  "recall": 1.0,
-  "f1_score": 1.0,
-  "roc_auc": 1.0,
-  "unseen_bilingual_accuracy": 1.0
+  "hf_dataset_rows": 1400,
+  "train_samples": 1886,
+  "val_samples": 414,
+  "accuracy": 0.9058,
+  "f1_macro": 0.9035,
+  "unseen_bilingual_accuracy": 1.0,
+  "classes": {
+    "0": "SAFE",
+    "1": "SUSPICIOUS (Money/Manipulation)",
+    "2": "ALERT (Criminal/Threat/Fraud)"
+  }
 }
