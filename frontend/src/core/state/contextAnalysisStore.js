@@ -67,13 +67,21 @@ export function saveVoiceAnalysisRecord(res) {
     setSelectedRecordingId(id);
   } catch {}
 
+  const speech = res.speech_text_analysis || {};
+  const phrases = Array.isArray(speech.detected_phrases) ? speech.detected_phrases.map((p) => p.phrase) : [];
+
   // Sync with backend SQLite context table asynchronously
   generateContextForRecording({
     analysis_id: res.analysisId,
     filename,
-    acoustic_risk: risk,
+    acoustic_risk: res.voice_detection_risk ?? risk,
     voice_swap_detected: record.voiceSwapDetected,
-    duration_seconds: parseFloat(res.duration) || 4.0
+    duration_seconds: parseFloat(res.duration) || 4.0,
+    transcript: speech.enabled && speech.has_speech ? speech.transcript : null,
+    keywords: phrases.length > 0 ? phrases : null,
+    semantic_threat_score: speech.enabled ? speech.semantic_threat_score : null,
+    llm_reasoning_summary: speech.enabled ? speech.llm_reasoning : record.llmReasoningSummary,
+    recommended_action: action
   });
 
   return record;

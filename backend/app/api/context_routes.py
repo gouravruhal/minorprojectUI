@@ -22,54 +22,50 @@ async def generate_context_report(req: ContextGenerateRequest):
     risk = float(req.acoustic_risk or 25.0)
     swap = bool(req.voice_swap_detected)
 
-    # 1. Dynamic acoustic telemetry derivation
-    if risk < 30.0 and not swap:
+    # 1. Use authentic transcribed speech & context scores if provided, else fallback
+    sem_score = float(req.semantic_threat_score) if req.semantic_threat_score is not None else None
+    if req.transcript and sem_score is not None:
+        transcript = req.transcript
+        keywords = req.keywords or ["Verified Speech Context"]
+        ling, urg = sem_score, sem_score
+        intent = "High-Risk Fraud / Coercion Dialogue" if sem_score >= 70.0 else ("Suspicious Spoken Intent" if sem_score >= 40.0 else "Benign Spoken Dialogue")
+        action = req.recommended_action or ("FREEZE_TRANSACTION" if (sem_score >= 70.0 or risk >= 70.0) else "CONTINUE_MONITORING")
+        unified_score = round(max(risk, sem_score if sem_score >= 40.0 else 0.70 * risk + 0.30 * sem_score), 1)
+    elif risk < 30.0 and not swap:
         transcript = f"Acoustic verification stream for {req.filename}. Phonation baselines conform to natural human vocal physiology."
         keywords = ["Identity Confirmation", "Verified Phonation", "Biological Speech"]
         ling, urg = 8.0, 6.0
         intent = "Benign Customer Identity Verification"
         action = "CONTINUE_MONITORING"
-    elif risk >= 75.0 or swap:
+        unified_score = round(0.50 * risk + 0.35 * urg + 0.15 * ling, 1)
+    elif risk >= 70.0 or swap:
         transcript = f"High-risk forensic alert for {req.filename}. Anomaly score indicates synthetic clone injection or mid-stream speaker drift."
-        keywords = ["Acoustic Anomaly", "Synthetic Voice Alert", "Biometric Breach", "Urgent Intervention"]
+        keywords = ["Acoustic Anomaly", "Synthetic Voice Alert", "Biometric Breach"]
         ling, urg = 96.0, 98.0
         intent = "Synthetic Voice Impersonation & Security Override"
-        action = "TERMINATE_TRANSACTION"
+        action = "FREEZE_TRANSACTION"
+        unified_score = 94.5 if swap else round(max(risk, 0.50 * risk + 0.35 * urg + 0.15 * ling), 1)
     else:
-        transcript = f"Suspicious acoustic characteristics detected in {req.filename}. Elevated spectral irregularity requires step-up verification."
-        keywords = ["Spectral Irregularity", "Step-Up Verification", "Elevated Threat"]
-        ling, urg = 65.0, 70.0
+        transcript = f"Moderate risk detected in {req.filename}. Review caller verification before proceeding."
+        keywords = ["Spectral Irregularity", "Step-Up Verification", "Moderate Threat"]
+        ling, urg = 65.0, 65.0
         intent = "Potential Impersonation & Unverified Phonation"
-        action = "TRIGGER_MFA_CHALLENGE"
-
-    # 2. Multi-Modal Unified Bayesian Risk Calculation
-    if swap:
-        unified_score = 94.5
-    else:
+        action = "REQUEST_CALLBACK"
         unified_score = round(0.50 * risk + 0.35 * urg + 0.15 * ling, 1)
-        unified_score = min(99.9, max(1.0, unified_score))
 
-    tier = "CRITICAL" if unified_score >= 70.0 else ("ELEVATED" if unified_score >= 50.0 else ("GUARDED" if unified_score >= 25.0 else "LOW"))
+    unified_score = min(99.9, max(1.0, unified_score))
+    tier = "CRITICAL" if unified_score >= 70.0 else ("WARN" if unified_score >= 40.0 else "SAFE")
 
-    # 3. Invoke Forensic LLM Reasoner for contextual forensic synthesis
-    llm_payload = {
-        "synthetic_probability": unified_score,
-        "label": tier,
-        "metrics": {
-            "duration_seconds": req.duration_seconds or 4.0,
-            "jitter_ppq": 0.22 if risk >= 60 else 0.85,
-            "shimmer_apq": 1.10 if risk >= 60 else 2.45,
-            "hnr_db": 24.5 if risk >= 60 else 18.2
-        },
-        "timeline_5s_intervals": []
-    }
-    llm_rep = reasoner.generate_report(llm_payload)
-    reasoning_summary = (
-        f"{llm_rep.get('summary', '')}\n\n"
-        f"• **Linguistic Intent:** {intent} with {urg}% urgency coercion index.\n"
-        f"• **Extracted Entities:** {', '.join(keywords)}.\n"
-        f"• **Unified Threat Tier:** {tier} (Unified Risk: {unified_score}%)."
-    )
+    if req.llm_reasoning_summary:
+        reasoning_summary = req.llm_reasoning_summary
+    else:
+        llm_payload = {
+            "synthetic_probability": unified_score, "label": tier,
+            "metrics": {"duration_seconds": req.duration_seconds or 4.0, "jitter_ppq": 0.22 if risk >= 60 else 0.85, "shimmer_apq": 1.10 if risk >= 60 else 2.45, "hnr_db": 24.5 if risk >= 60 else 18.2},
+            "timeline_5s_intervals": []
+        }
+        llm_rep = reasoner.generate_report(llm_payload)
+        reasoning_summary = f"{llm_rep.get('summary', '')}\n\n• **Intent:** {intent}\n• **Keywords:** {', '.join(keywords)}\n• **Unified Threat Tier:** {tier} ({unified_score}%)."
 
     context_id = f"CTX-{uuid.uuid4().hex[:10].upper()}"
     record = {

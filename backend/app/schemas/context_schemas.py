@@ -12,6 +12,11 @@ class ContextGenerateRequest(BaseModel):
     duration_seconds: Optional[float] = 4.0
     acoustic_risk: Optional[float] = 25.0
     voice_swap_detected: Optional[bool] = False
+    transcript: Optional[str] = None
+    keywords: Optional[List[str]] = None
+    semantic_threat_score: Optional[float] = None
+    llm_reasoning_summary: Optional[str] = None
+    recommended_action: Optional[str] = None
     context_metadata: Optional[Dict[str, Any]] = None
 
 class ContextAnalysisResponse(BaseModel):

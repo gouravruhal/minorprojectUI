@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Layers, Activity, AlertOctagon, UserCheck, ShieldAlert, Cpu } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Layers, Activity } from 'lucide-react';
 import './MultiBlockTimeline.css';
 
 export function MultiBlockTimeline({ segments = [], peakSegment = null }) {
@@ -7,13 +7,17 @@ export function MultiBlockTimeline({ segments = [], peakSegment = null }) {
     peakSegment ? peakSegment.segment_index : (segments.length > 0 ? 0 : null)
   );
 
+  useEffect(() => {
+    setSelectedIdx(peakSegment ? peakSegment.segment_index : (segments.length > 0 ? 0 : null));
+  }, [peakSegment, segments.length]);
+
   if (!segments || segments.length === 0) return null;
 
   const activeSegment = segments.find((s) => s.segment_index === selectedIdx) || segments[0];
 
   const getTierColor = (tier, hasSwap) => {
     if (hasSwap || tier === 'CRITICAL') return '#ef4444';
-    if (tier === 'HIGH') return '#f97316';
+    if (tier === 'WARN' || tier === 'HIGH') return '#f59e0b';
     if (tier === 'ELEVATED') return '#eab308';
     return '#22c55e';
   };
@@ -104,6 +108,14 @@ export function MultiBlockTimeline({ segments = [], peakSegment = null }) {
               <span className="stat-label">Segment Risk Score</span>
               <span className="stat-value" style={{ color: getTierColor(activeSegment.threat_tier, activeSegment.voice_swap_detected) }}>
                 {activeSegment.risk_score} / 100
+              </span>
+            </div>
+
+            {/* Voice vs Context Risk */}
+            <div className="inspector-stat">
+              <span className="stat-label">Voice / Context Risk</span>
+              <span className="stat-value">
+                {Math.round(activeSegment.voice_detection_risk ?? activeSegment.risk_score)}% / {activeSegment.analysis_mode === 'acoustic_only' ? 'OFF' : `${Math.round(activeSegment.context_detection_risk ?? 0)}%`}
               </span>
             </div>
 

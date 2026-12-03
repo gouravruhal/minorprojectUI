@@ -2,7 +2,7 @@
 Forensic Timeline & Biomechanical Explainer Helper.
 Generates 5-second interval trajectory, comparative metrics, and LLM reasoning.
 """
-from typing import Dict, Any, List, Callable
+from typing import Dict, Any, List, Callable, Optional
 import numpy as np
 
 from AI.preprocessing.feature_extractor import extract_feature_vector
@@ -66,7 +66,8 @@ def build_forensic_report_extensions(
     sanitized: np.ndarray,
     duration_sec: float,
     agg: Dict[str, Any],
-    infer_fn: Callable[[np.ndarray], float]
+    infer_fn: Callable[[np.ndarray], float],
+    speech_intent: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """Builds timeline_5s_intervals, comparison_metrics, and llm_risk_explanation."""
     full_vec = extract_feature_vector(sanitized, 16000)
@@ -90,10 +91,11 @@ def build_forensic_report_extensions(
     comp_metrics = build_comparison_metrics(metrics_dict, full_vec, is_synth)
 
     llm_payload = {
-        "label": agg.get("final_threat_tier", "LOW"),
-        "synthetic_probability": overall_prob,
+        "label": agg.get("final_threat_tier", "SAFE"),
+        "synthetic_probability": agg.get("final_risk_score", overall_prob),
         "metrics": metrics_dict,
-        "timeline_5s_intervals": timeline_5s
+        "timeline_5s_intervals": timeline_5s,
+        "speech_text_analysis": speech_intent or {}
     }
     llm_explanation = generate_risk_explanation(llm_payload)
 

@@ -37,13 +37,13 @@ export function enrichForensicTelemetry(backendResult, durSec, risk) {
     }
   }
 
-  const threatTier = backendResult?.final_threat_tier || (risk >= 70 ? 'CRITICAL' : risk >= 45 ? 'ELEVATED' : 'MINIMAL');
+  const threatTier = backendResult?.final_threat_tier || (risk >= 70 ? 'CRITICAL' : risk >= 40 ? 'WARN' : 'SAFE');
 
   const llmExplanation = backendResult?.llm_risk_explanation?.summary ? backendResult.llm_risk_explanation : {
-    model: 'Qwen/Qwen2.5-0.5B-Instruct',
+    model: 'VoiceShield-DualFusion-v2',
     threat_tier: threatTier,
-    summary: `**Forensic Risk Summary [${threatTier}]:** Audio classified as '${isSynth ? 'Potentially AI-Generated Speech' : 'Likely Human Speech'}' with ${Math.round(risk)}% synthetic probability.\n\n• **Biomechanics:** ${isSynth ? 'Depressed glottal perturbation (Jitter: 0.18%, Shimmer: 1.14%). Suppressed involuntary micro-tremor indicates synthetic neural vocoder excitation.' : 'Glottal oscillations conform to authentic human vocal physiology (Jitter: 0.82%, Shimmer: 2.38%). Natural subglottal pressure dynamics confirmed.'}\n• **Spectral Analysis:** ${isSynth ? 'Elevated HNR (24.6 dB) and transposed-convolution aliasing detected in the 3.8-7.5 kHz frequency band.' : 'Continuous acoustic phase spectrum with organic breath noise and zero neural vocoder framing.'}\n• **Timeline Trajectory:** Continuous monitoring evaluated across ${dur}s recording duration partitioned into ${intervals.length} consecutive intervals.`,
-    recommendation: risk >= 70 ? 'HIGH_RISK_INTERVENE: Immediate dynamic out-of-band biometric challenge or quarantine audio transaction.' : (risk >= 45 ? 'SUSPICIOUS_CHALLENGE: Verify caller via secondary authenticated channel; review anomalous intervals.' : 'PASS_THROUGH: Acoustic parameters conform to biological human vocal fold baselines.'),
+    summary: `**Forensic Risk Summary [${threatTier}]:** Audio classified as '${isSynth ? 'Potentially AI-Generated Speech' : 'Likely Human Speech'}' with ${Math.round(risk)}% risk.\n\n• **Biomechanics:** ${isSynth ? 'Depressed glottal perturbation indicates synthetic neural vocoder excitation.' : 'Glottal oscillations conform to authentic human vocal physiology.'}`,
+    recommendation: risk >= 70 ? 'FREEZE_TRANSACTION: Immediate step-up biometric verification recommended.' : (risk >= 40 ? 'REQUEST_CALLBACK: Verify caller via secondary authenticated channel.' : 'CONTINUE_MONITORING: Acoustic parameters match natural human voice.'),
     timeline_logs: intervals.map((int) => ({
       time_range: int.time_range,
       synthetic_probability: int.synthetic_probability,

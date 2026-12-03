@@ -28,7 +28,9 @@ ENGLISH_SCAM = [
     "tax department notice pay overdue fine right now or account will be frozen",
     "your sim card will be deactivated today share the verification code sent to you",
     "please download anydesk or teamviewer so i can fix your bank account security",
-    "your credit card has unauthorized charges read the security code to cancel them"
+    "your credit card has unauthorized charges read the security code to cancel them",
+    "send fifty thousand rupees right now or 50000 penalty will freeze your card",
+    "please download any desk app and read out the 6 digit o t p verification code"
 ]
 
 HINDI_DEVANAGARI_SCAM = [
@@ -64,7 +66,9 @@ HINGLISH_MIXED_SCAM = [
     "card block hone wala hai cvv aur six digit otp jaldi read karke batao",
     "main ceo office se bol raha hu security override approve kar do asap",
     "tax notice aaya hai overdue penalty turant bharo nahi to account freeze hoga",
-    "do not wait jaldi se google pay ya phonepe par paise bhejo emergency hai"
+    "do not wait jaldi se google pay ya phonepe par paise bhejo emergency hai",
+    "aapka account band ho jayega 5 lakh rupaye abhi rtgs se transfer karo turant",
+    "paisa bhejo is new account mein aur you pi i pin jaldi enter karo"
 ]
 
 ENGLISH_SAFE = [

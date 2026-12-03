@@ -46,12 +46,12 @@ export function HistoryPage() {
     const q = searchQuery.toLowerCase();
     const matchesSearch = !q || fn.includes(q) || clr.includes(q);
 
-    const tier = (rec.threatTier || rec.label || 'LOW').toUpperCase();
+    const tier = (rec.threatTier || rec.label || 'SAFE').toUpperCase();
     const matchesTier =
       filterTier === 'ALL' ||
       (filterTier === 'CRITICAL' && tier.includes('CRITICAL')) ||
-      (filterTier === 'ELEVATED' && tier.includes('ELEVATED')) ||
-      (filterTier === 'LOW' && (tier.includes('LOW') || tier.includes('GUARDED')));
+      (filterTier === 'WARN' && (tier.includes('WARN') || tier.includes('ELEVATED'))) ||
+      (filterTier === 'SAFE' && (tier.includes('SAFE') || tier.includes('LOW') || tier.includes('GUARDED')));
 
     return matchesSearch && matchesTier;
   });
@@ -127,7 +127,7 @@ export function HistoryPage() {
         </div>
 
         <div className="tier-filter-pills">
-          {['ALL', 'CRITICAL', 'ELEVATED', 'LOW'].map((t) => (
+          {['ALL', 'CRITICAL', 'WARN', 'SAFE'].map((t) => (
             <button
               key={t}
               type="button"

@@ -54,5 +54,18 @@ def generate_risk_explanation(analysis_result: Dict[str, Any]) -> Dict[str, Any]
 
     # 2. Production Local Forensic LLM Reasoner (Sub-5ms, Zero API dependency)
     report = _reasoner.generate_report(analysis_result)
-    report["model"] = HF_DEFAULT_LLM_MODEL
+    speech = analysis_result.get("speech_text_analysis") or {}
+    if speech.get("enabled") and speech.get("has_speech"):
+        ctx_score = float(speech.get("semantic_threat_score", 0.0))
+        kw = ", ".join([f"'{p.get('phrase')}'" for p in speech.get("detected_phrases", [])[:4]])
+        ctx_note = (
+            f"\n• **Context & Spoken Words ({speech.get('detected_language', 'EN/HI')}):** "
+            f"Recognized \"{speech.get('transcript', '')[:90]}\" — Context Risk: {ctx_score}% "
+            f"({f'Flagged: {kw}' if kw else 'No fraud keywords'})."
+        )
+        report["summary"] = f"{report.get('summary', '')}{ctx_note}"
+        if ctx_score >= 70.0:
+            report["threat_tier"] = "CRITICAL"
+            report["recommendation"] = "HIGH_RISK_INTERVENE: Freeze transaction & trigger MFA due to suspicious spoken fraud context."
+    report["model"] = "VoiceShield-DualFusion-v2"
     return report

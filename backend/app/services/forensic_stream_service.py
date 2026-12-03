@@ -132,11 +132,15 @@ class ForensicStreamService:
         agg = aggregate_segments(segments, speaker_summary, context=context)
         if is_context_mode_enabled(context) and speech_intent.get("has_speech"):
             speech_intent = evaluate_speech_intent(
-                contents, sr=16000, claimed_vip=claimed_vip, vip_verification=vip_res,
-                acoustic_prob=agg["overall_spoof_prob"], context=context
+                None, sr=16000, claimed_vip=claimed_vip, vip_verification=vip_res,
+                acoustic_prob=agg["overall_spoof_prob"], context=context,
+                override_transcript=speech_intent["transcript"]
             )
 
-        ext = build_forensic_report_extensions(sanitized, duration_sec, agg, infer_fn=lambda c: self._infer_window(c)[0])
+        ext = build_forensic_report_extensions(
+            sanitized, duration_sec, agg, infer_fn=lambda c: self._infer_window(c)[0],
+            speech_intent=speech_intent
+        )
         latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
         return build_and_save_report(
             f"ANL-{uuid.uuid4().hex[:10].upper()}", filename or "call_audio.wav",

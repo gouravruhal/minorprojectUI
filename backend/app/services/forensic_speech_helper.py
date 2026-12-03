@@ -34,7 +34,8 @@ def evaluate_speech_intent(
     vip_verification: Optional[Dict[str, Any]] = None,
     acoustic_prob: float = 0.0,
     context: Optional[Dict[str, Any]] = None,
-    transcript_history: Optional[List[str]] = None
+    transcript_history: Optional[List[str]] = None,
+    override_transcript: Optional[str] = None
 ) -> Dict[str, Any]:
     """Runs zero-disk audio-language LLM transcription and trained ML context scoring if enabled."""
     if not is_context_mode_enabled(context):
@@ -45,7 +46,8 @@ def evaluate_speech_intent(
         sr_rate=sr,
         claimed_vip=claimed_vip,
         vip_verification=vip_verification,
-        acoustic_prob=acoustic_prob
+        acoustic_prob=acoustic_prob,
+        override_transcript=override_transcript
     )
 
     if transcript_history is not None and res.get("has_speech"):

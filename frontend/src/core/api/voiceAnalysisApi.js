@@ -122,9 +122,16 @@ export async function clearDatabase() {
   } catch (err) { return { status: 'error', error: err.message }; }
 }
 
+export async function getModelMetrics() {
+  try {
+    const res = await fetch(`${API_BASE}/health/models`);
+    return res.ok ? await res.json() : null;
+  } catch { return null; }
+}
+
 export async function generateContextForRecording(payload) {
   try {
-    const res = await fetch(`${API_BASE}/context-analysis/generate`, {
+    const res = await fetch(`${API_BASE}/context/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)

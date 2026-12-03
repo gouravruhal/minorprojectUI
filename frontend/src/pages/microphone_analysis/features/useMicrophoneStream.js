@@ -124,7 +124,11 @@ export function useMicrophoneStream(streamMode, contextConfig) {
           saveVoiceAnalysisRecord({
             analysisId: res.analysis_id, filename: res.filename || file.name,
             duration: `${res.duration_sec || sessionData.durationSec}s`, riskScore: res.final_risk_score,
-            threatTier: res.final_threat_tier, speaker_verification: res.speaker_verification
+            voice_detection_risk: res.voice_detection_risk,
+            context_detection_risk: res.context_detection_risk,
+            threatTier: res.final_threat_tier, action_recommendation: res.action_recommendation,
+            speaker_verification: res.speaker_verification,
+            speech_text_analysis: res.speech_text_analysis
           });
           setSavedNotice({ id: res.analysis_id, duration: res.duration_sec, risk: res.final_risk_score, tier: res.final_threat_tier });
         }

@@ -75,5 +75,26 @@ class TestModelSelectionAndDualRisk(unittest.TestCase):
             self.assertIn("voice_detection_risk", data)
             self.assertIn("context_detection_risk", data)
 
+    def test_health_models_and_real_context_sync(self):
+        res_models = self.client.get("/api/health/models")
+        self.assertEqual(res_models.status_code, 200)
+        m_data = res_models.json()
+        self.assertTrue(m_data["voice_model"]["loaded"])
+        self.assertTrue(m_data["context_model"]["loaded"])
+        self.assertIn("Hindi (Devanagari)", m_data["context_model"]["languages"])
+
+        res_ctx = self.client.post("/api/context/generate", json={
+            "filename": "real_scam_test.wav",
+            "acoustic_risk": 12.0,
+            "transcript": "bhai jaldi o t p batao warna account block ho jayega",
+            "keywords": ["otp", "account block"],
+            "semantic_threat_score": 88.0,
+            "recommended_action": "FREEZE_TRANSACTION"
+        })
+        self.assertEqual(res_ctx.status_code, 200)
+        c_data = res_ctx.json()
+        self.assertEqual(c_data["unified_threat_tier"], "CRITICAL")
+        self.assertIn("o t p", c_data["transcript"])
+
 if __name__ == "__main__":
     unittest.main()

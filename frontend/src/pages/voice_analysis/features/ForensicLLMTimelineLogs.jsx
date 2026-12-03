@@ -34,14 +34,14 @@ export function ForensicLLMTimelineLogs({ llmExplanation }) {
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
             <span style={{ fontSize: '0.72rem', background: 'var(--bg-inset)', color: 'var(--accent-blue)', border: '1px solid var(--border-subtle)', padding: '0.2rem 0.6rem', borderRadius: 12 }}>
-              {llmExplanation.model || 'Qwen/Qwen2.5-0.5B-Instruct'}
+              {llmExplanation.model || 'VoiceShield-DualFusion-v2'}
             </span>
             <span style={{
               fontSize: '0.72rem', padding: '0.2rem 0.6rem', borderRadius: 12, fontWeight: 700,
-              background: llmExplanation.threat_tier === 'CRITICAL' ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)',
-              color: llmExplanation.threat_tier === 'CRITICAL' ? '#dc2626' : 'var(--accent-green)'
+              background: llmExplanation.threat_tier === 'CRITICAL' ? 'rgba(239,68,68,0.15)' : (llmExplanation.threat_tier === 'WARN' || llmExplanation.threat_tier === 'ELEVATED') ? 'rgba(245,158,11,0.15)' : 'rgba(16,185,129,0.15)',
+              color: llmExplanation.threat_tier === 'CRITICAL' ? '#dc2626' : (llmExplanation.threat_tier === 'WARN' || llmExplanation.threat_tier === 'ELEVATED') ? '#d97706' : 'var(--accent-green)'
             }}>
-              THREAT: {llmExplanation.threat_tier || 'MINIMAL'}
+              THREAT: {llmExplanation.threat_tier || 'SAFE'}
             </span>
           </div>
         </div>
