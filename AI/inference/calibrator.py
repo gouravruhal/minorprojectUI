@@ -86,9 +86,14 @@ class PhysicsGuidedCalibrator:
             ai_evidence += 0.30
 
         # Calibrate NN prob relative to decision threshold
-        if nn_prob >= 0.50:
-            synth_score = 0.50 + ai_evidence - 0.40 * human_evidence
-            calibrated_p = 0.50 * nn_prob + 0.50 * min(0.95, max(0.55, synth_score))
+        if nn_prob >= 0.72:
+            # High-confidence neural detection (trust deep model on modern vocoders like HiFi-GAN)
+            base_nn = max(nn_prob, 0.78)
+            synth_score = 0.72 + ai_evidence - 0.20 * human_evidence
+            calibrated_p = 0.70 * base_nn + 0.30 * min(0.98, max(0.68, synth_score))
+        elif nn_prob >= 0.50:
+            synth_score = 0.50 + ai_evidence - 0.35 * human_evidence
+            calibrated_p = 0.55 * nn_prob + 0.45 * min(0.95, max(0.55, synth_score))
         else:
             if ai_evidence >= 0.30:
                 calibrated_p = 0.45 * nn_prob + 0.55 * min(0.95, ai_evidence)

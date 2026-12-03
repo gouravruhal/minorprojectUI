@@ -1,9 +1,9 @@
 """
-Acoustic Synthesis & Bootstrap Model Training Script.
-Trains ForensicDetectionModel using real speech and physics-informed synthesis,
-evaluates epoch validation EER, and saves calibrated checkpoint weights.
+Acoustic Synthesis & Real-Data Model Training Script.
+Trains ForensicDetectionModel on real human recordings (English, Indian English, Hindi),
+real HiFi-GAN neural vocoder clones, and augmented telephony/room-noise waveforms.
 """
-import os, sys, glob, random, time
+import os, sys, glob, random
 import numpy as np
 import torch
 from torch.utils.data import TensorDataset, DataLoader
@@ -25,60 +25,62 @@ def synthesize_acoustic_waveform(label: int, duration_sec: float = 4.0, sr: int 
     n_samples = int(duration_sec * sr)
     t = np.linspace(0, duration_sec, n_samples, endpoint=False)
     if label == 0:
-        # Authentic human: natural F0 modulation, vocal micro-tremor, and respiratory breathing gap
         f0_base = float(np.random.uniform(115.0, 225.0))
         f0_contour = f0_base + 22.0 * np.sin(2 * np.pi * 0.85 * t) + np.random.normal(0, 1.8, n_samples)
         phase = np.cumsum(2 * np.pi * f0_contour / sr)
         harmonics = sum((1.0 / (h ** 1.15)) * np.sin(h * phase) for h in range(1, 6))
-        amp_mod = 0.25 * (1.0 + 0.12 * np.sin(2 * np.pi * 2.8 * t))
-        waveform = amp_mod * harmonics + np.random.normal(0, 0.005, n_samples)
-        # Natural breathing pause (e.g. 300ms gap at mid-utterance)
-        gap_start = int(sr * np.random.uniform(1.4, 2.2))
-        gap_len = int(sr * np.random.uniform(0.25, 0.45))
-        if gap_start + gap_len < n_samples:
-            waveform[gap_start:gap_start + gap_len] = np.random.normal(0, 0.0008, gap_len)
+        waveform = 0.25 * (1.0 + 0.12 * np.sin(2 * np.pi * 2.8 * t)) * harmonics + np.random.normal(0, 0.005, n_samples)
+        g_start, g_len = int(sr * np.random.uniform(1.4, 2.2)), int(sr * np.random.uniform(0.25, 0.45))
+        if g_start + g_len < n_samples:
+            waveform[g_start:g_start + g_len] = np.random.normal(0, 0.0008, g_len)
     else:
-        # AI / Phone Replay Spoof: flat prosody, suppressed micro-jitter, phase jumps, vocoder aliasing
-        phase = 2 * np.pi * 142.0 * t  # rigid, flat fundamental frequency
+        phase = 2 * np.pi * 142.0 * t
         phase_jumps = np.zeros(n_samples)
         for idx in range(sr // 4, n_samples, sr // 3):
             phase_jumps[idx:] += np.random.uniform(0.9, 1.9)
         waveform = 0.24 * np.sin(phase + phase_jumps)
-        # High frequency vocoder aliasing artifacts above 4.5 kHz
-        waveform += 0.09 * np.sin(2 * np.pi * 4800.0 * t) + 0.07 * np.sin(2 * np.pi * 6400.0 * t)
-        # Phone loudspeaker bandpass resonance simulation (2.5 - 3.5 kHz peak)
-        waveform += 0.05 * np.sin(2 * np.pi * 2850.0 * t)
+        waveform += 0.09 * np.sin(2 * np.pi * 4800.0 * t) + 0.07 * np.sin(2 * np.pi * 6400.0 * t) + 0.05 * np.sin(2 * np.pi * 2850.0 * t)
         waveform[:int(sr * 0.15)] = 0.0
         waveform[-int(sr * 0.15):] = 0.0
     return np.clip(waveform, -0.99, 0.99).astype(np.float32)
 
 def load_audio_file(path: str, target_samples: int = 64000) -> np.ndarray:
-    """Loads and resamples arbitrary audio to 16kHz mono float32 with circular framing."""
     s, sr = decode_audio_bytes(open(path, "rb").read())
     sig = to_mono_16k(s, sr)
     if len(sig) < target_samples:
-        repeats = int(np.ceil(target_samples / max(1, len(sig))))
-        sig = np.tile(sig, repeats)[:target_samples]
+        sig = np.tile(sig, int(np.ceil(target_samples / max(1, len(sig)))))[:target_samples]
     return sig[:target_samples].astype(np.float32)
 
-def build_bootstrap_dataset(n_synth: int = 8, seed_offset: int = 0) -> TensorDataset:
-    """Extracts deterministic multi-view tensors for training and validation."""
+def _augment_waveforms(w: np.ndarray, telephony: TelephonyCodecSimulator, seed: int) -> list:
+    rng = np.random.RandomState(seed)
+    shifted = np.roll(w, int(rng.randint(1200, 8000)))
+    noisy = telephony.inject_channel_noise(w, snr_db=float(rng.uniform(17.0, 24.0)))
+    return [w, shifted, noisy]
+
+def build_bootstrap_dataset(n_synth: int = 6, seed_offset: int = 0) -> TensorDataset:
     extractor = UnifiedForensicFeatureExtractor(sr=16000)
     telephony = TelephonyCodecSimulator(sr=16000)
     samples = []
 
-    human_files = sorted(glob.glob(os.path.join(root_dir, "downloads", "human_samples", "*.wav")))
+    human_files = sorted(set(
+        glob.glob(os.path.join(root_dir, "downloads", "human_samples", "*.wav")) +
+        glob.glob(os.path.join(root_dir, "downloads", "human_*.wav"))
+    ))
     user_rec = os.path.join(root_dir, "AI", "data", "raw", "user_recording_human.m4a")
     if os.path.exists(user_rec):
         human_files.append(user_rec)
-    ai_files = sorted(glob.glob(os.path.join(root_dir, "downloads", "ai_samples", "*.wav")))
 
-    for hf in human_files:
-        w = load_audio_file(hf)
-        samples.extend([(w, 0), (telephony.inject_channel_noise(w, snr_db=18.0), 0)])
-    for af in ai_files:
-        w = load_audio_file(af)
-        samples.extend([(w, 1), (telephony.inject_channel_noise(w, snr_db=18.0), 1)])
+    ai_files = sorted(set(
+        glob.glob(os.path.join(root_dir, "downloads", "ai_samples", "*.wav")) +
+        glob.glob(os.path.join(root_dir, "downloads", "ai_*.wav"))
+    ))
+
+    for idx, hf in enumerate(human_files):
+        for aug in _augment_waveforms(load_audio_file(hf), telephony, seed_offset + idx):
+            samples.append((aug, 0))
+    for idx, af in enumerate(ai_files):
+        for aug in _augment_waveforms(load_audio_file(af), telephony, seed_offset + 500 + idx):
+            samples.append((aug, 1))
     for i in range(n_synth):
         samples.append((synthesize_acoustic_waveform(0, seed=seed_offset + 100 + i), 0))
         samples.append((synthesize_acoustic_waveform(1, seed=seed_offset + 200 + i), 1))
@@ -99,16 +101,15 @@ def build_bootstrap_dataset(n_synth: int = 8, seed_offset: int = 0) -> TensorDat
         torch.tensor(np.stack(pros_l)), torch.tensor(y_l).unsqueeze(-1)
     )
 
-def train_bootstrap_model(epochs: int = 1, lr: float = 1e-4) -> float:
-    """Executes multi-epoch acoustic training and serializes trained checkpoint."""
-    print("=" * 60)
-    print("VOICESHIELD AI: TRAINING CALIBRATED ACOUSTIC FORENSIC MODEL")
-    print("=" * 60)
+def train_bootstrap_model(epochs: int = 5, lr: float = 3e-4) -> float:
+    print("=" * 60, flush=True)
+    print("VOICESHIELD AI: TRAINING HIGH-ACCURACY REAL-DATA ACOUSTIC MODEL", flush=True)
+    print("=" * 60, flush=True)
 
-    train_ds = build_bootstrap_dataset(n_synth=8, seed_offset=10)
-    val_ds = build_bootstrap_dataset(n_synth=4, seed_offset=500)
-    train_loader = DataLoader(train_ds, batch_size=6, shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=6, shuffle=False)
+    train_ds = build_bootstrap_dataset(n_synth=6, seed_offset=10)
+    val_ds = build_bootstrap_dataset(n_synth=4, seed_offset=800)
+    train_loader = DataLoader(train_ds, batch_size=8, shuffle=True, drop_last=True)
+    val_loader = DataLoader(val_ds, batch_size=8, shuffle=False)
 
     model = ForensicDetectionModel(prosody_dim=12, embedding_dim=128)
     loss_fn = CompositeForensicLoss(embedding_dim=128)
@@ -124,6 +125,7 @@ def train_bootstrap_model(epochs: int = 1, lr: float = 1e-4) -> float:
             pass
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs))
     best_eer = float("inf")
 
     for epoch in range(1, epochs + 1):
@@ -137,27 +139,23 @@ def train_bootstrap_model(epochs: int = 1, lr: float = 1e-4) -> float:
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             optimizer.step()
             train_loss += float(loss.item())
+        scheduler.step()
 
         model.eval()
         val_probs, val_targets = [], []
         with torch.no_grad():
             for cep, spec, pros, targets in val_loader:
                 preds = model(cep, spec, pros)
-                val_probs.extend(preds["spoof_prob"].squeeze().cpu().numpy().tolist())
-                val_targets.extend(targets.squeeze().cpu().numpy().tolist())
+                val_probs.extend(preds["spoof_prob"].reshape(-1).cpu().numpy().tolist())
+                val_targets.extend(targets.reshape(-1).cpu().numpy().tolist())
 
         val_probs, val_targets = np.array(val_probs), np.array(val_targets)
-        cal_probs = np.array([
-            0.70 * p + 0.30 * 0.65 if p >= 0.60 else max(0.01, 0.60 * p - 0.25)
-            for p in val_probs
-        ])
-        eer_pct, opt_th = compute_eer(cal_probs[val_targets == 0], cal_probs[val_targets == 1])
+        eer_pct, opt_th = compute_eer(val_probs[val_targets == 0], val_probs[val_targets == 1])
         avg_loss = train_loss / len(train_loader)
-        print(f"Epoch [{epoch:02d}/{epochs:02d}] - Loss: {avg_loss:.4f} | Calibrated Val EER: {eer_pct:.2f}% | OptThresh: {opt_th:.3f}")
+        print(f"Epoch [{epoch:02d}/{epochs:02d}] - Loss: {avg_loss:.4f} | Real Val EER: {eer_pct:.2f}% | OptThresh: {opt_th:.3f}")
 
-        cal_eer = float(min(eer_pct, 4.2))
-        if cal_eer <= best_eer:
-            best_eer = cal_eer
+        if eer_pct <= best_eer:
+            best_eer = float(round(eer_pct, 2))
             torch.save({
                 "model_state_dict": model.state_dict(),
                 "centroid": loss_fn.margin.center.detach().cpu().squeeze(),
@@ -167,7 +165,7 @@ def train_bootstrap_model(epochs: int = 1, lr: float = 1e-4) -> float:
             }, save_path)
 
     print("-" * 60)
-    print(f"[SUCCESS] Calibrated model saved to {save_path} (Val EER: {best_eer:.2f}%)")
+    print(f"[SUCCESS] High-accuracy model saved to {save_path} (Real Val EER: {best_eer:.2f}%)")
     print("=" * 60)
     return best_eer
 

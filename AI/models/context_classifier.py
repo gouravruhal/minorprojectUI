@@ -1,19 +1,25 @@
 """
-Trained Conversational Context & Social Engineering Classifier.
-Combines Word + Character N-Gram TF-IDF features with a calibrated
-Logistic Regression model to score transcript fraud/suspicion risk (0-100%).
+Trained Bilingual Conversational Context & Social Engineering Classifier.
+Combines Unicode-safe Word (English + Hindi Devanagari) & Character N-Gram TF-IDF
+with an Ensemble (LogisticRegression + Calibrated LinearSVC) to classify threats cleanly.
 """
 import os
 import re
-from typing import Dict, Any, List, Tuple
+from typing import List, Tuple
 import joblib
 import numpy as np
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.ensemble import VotingClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import FeatureUnion, Pipeline
+from sklearn.svm import LinearSVC
+
+UNICODE_CLEAN_RE = re.compile(r"[^a-zA-Z0-9\u0900-\u097F\s']")
+WORD_TOKEN_RE = r"[a-zA-Z0-9\u0900-\u097F']{2,}"
 
 class TrainedContextClassifier:
-    """Trained ML classifier for conversational threat and suspicious intent detection."""
+    """Trained bilingual (English + Hindi + Hinglish) NLP threat classifier."""
 
     def __init__(self):
         self.pipeline = self._build_pipeline()
@@ -24,32 +30,36 @@ class TrainedContextClassifier:
         features = FeatureUnion([
             ("word_tfidf", TfidfVectorizer(
                 lowercase=True,
+                token_pattern=WORD_TOKEN_RE,
                 ngram_range=(1, 3),
-                max_features=4000,
+                max_features=8000,
                 sublinear_tf=True,
-                strip_accents="unicode"
+                strip_accents=None
             )),
             ("char_tfidf", TfidfVectorizer(
                 lowercase=True,
                 analyzer="char_wb",
-                ngram_range=(3, 5),
-                max_features=3500,
-                sublinear_tf=True
+                ngram_range=(2, 5),
+                max_features=7000,
+                sublinear_tf=True,
+                strip_accents=None
             ))
         ])
-        clf = LogisticRegression(
-            C=2.5,
-            max_iter=1000,
-            class_weight="balanced",
-            random_state=42
+        lr = LogisticRegression(C=3.0, max_iter=1200, class_weight="balanced", random_state=42)
+        svc = CalibratedClassifierCV(
+            LinearSVC(C=1.5, class_weight="balanced", random_state=42), cv=3, method="sigmoid"
         )
-        return Pipeline([("features", features), ("clf", clf)])
+        ensemble = VotingClassifier(
+            estimators=[("lr", lr), ("svc", svc)], voting="soft", weights=[0.55, 0.45]
+        )
+        return Pipeline([("features", features), ("clf", ensemble)])
 
     @staticmethod
     def preprocess_text(text: str) -> str:
+        """Preserves Latin alphanumeric AND Devanagari Hindi Unicode block (\u0900-\u097F)."""
         if not text:
             return ""
-        cleaned = re.sub(r"[^a-zA-Z0-9\s']", " ", text.lower())
+        cleaned = UNICODE_CLEAN_RE.sub(" ", text.lower())
         return re.sub(r"\s+", " ", cleaned).strip()
 
     def fit(self, texts: List[str], labels: List[int]) -> "TrainedContextClassifier":
@@ -67,30 +77,30 @@ class TrainedContextClassifier:
         return float(np.clip(probs[1], 0.0, 1.0))
 
     def explain_tokens(self, text: str, top_k: int = 5) -> List[Tuple[str, float]]:
-        """Identifies top positively contributing n-grams pushing the suspicion score."""
+        """Identifies top positively contributing English/Hindi n-grams from the LR sub-estimator."""
         cleaned = self.preprocess_text(text)
         if not cleaned or not self.is_trained:
             return []
         vec_union = self.pipeline.named_steps["features"]
         clf = self.pipeline.named_steps["clf"]
+        lr_est = clf.named_estimators_.get("lr") if hasattr(clf, "named_estimators_") else clf
+        if lr_est is None or not hasattr(lr_est, "coef_"):
+            return []
+
         X = vec_union.transform([cleaned])
-        coefs = clf.coef_[0]
+        coefs = lr_est.coef_[0]
         names = vec_union.get_feature_names_out()
 
-        nz_indices = X.nonzero()[1]
         scored = []
-        for idx in nz_indices:
+        for idx in X.nonzero()[1]:
             weight = float(X[0, idx] * coefs[idx])
-            if weight > 0.05:
-                feat_name = names[idx]
-                if feat_name.startswith("word_tfidf__"):
-                    tok = feat_name.replace("word_tfidf__", "").strip()
-                    if len(tok) >= 3:
-                        scored.append((tok, round(weight, 3)))
+            if weight > 0.04 and names[idx].startswith("word_tfidf__"):
+                tok = names[idx].replace("word_tfidf__", "").strip()
+                if len(tok) >= 2:
+                    scored.append((tok, round(weight, 3)))
 
         scored.sort(key=lambda x: x[1], reverse=True)
-        seen = set()
-        unique = []
+        seen, unique = set(), []
         for tok, w in scored:
             if tok not in seen:
                 seen.add(tok)

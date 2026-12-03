@@ -58,9 +58,9 @@ class ForensicStreamService:
 
     def _infer_window(self, chunk: np.ndarray) -> Tuple[float, np.ndarray, Dict[str, float], Dict[str, float]]:
         feats = self.extractor.extract_features(chunk)
-        c_t = torch.tensor(np.stack([feats["lfcc"], feats["mfcc"]])).unsqueeze(0).float()
-        s_t = torch.tensor(np.stack([feats["spectrogram"], feats["phase_derivative"]])).unsqueeze(0).float()
-        p_t = torch.tensor([list(feats["prosody"].values())[:12]]).float()
+        c_t = torch.from_numpy(np.stack([feats["lfcc"], feats["mfcc"]]).astype(np.float32)).unsqueeze(0)
+        s_t = torch.from_numpy(np.stack([feats["spectrogram"], feats["phase_derivative"]]).astype(np.float32)).unsqueeze(0)
+        p_t = torch.from_numpy(np.array([list(feats["prosody"].values())[:12]], dtype=np.float32))
         with torch.no_grad():
             out = self.model(c_t, s_t, p_t)
         raw_p = float(out["spoof_prob"].squeeze().item())
