@@ -57,8 +57,12 @@ export function useFileUploadAnalysis() {
       let backendResult;
       try {
         backendResult = await analyzeAudioEnterprise(file, contextOpts);
-      } catch {
-        backendResult = await uploadRecording(file, consent);
+      } catch (err) {
+        if (err?.status === 404 || err?.status === 405) {
+          backendResult = await uploadRecording(file, consent);
+        } else {
+          throw err;
+        }
       }
 
       setUploadProgress(92);

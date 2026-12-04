@@ -4,8 +4,8 @@
   "private": true,
   "description": "VoiceShield AI - Real-time Voice Impersonation Defense Command Center",
   "scripts": {
-    "dev": "npm --prefix frontend run dev",
-    "backend": "python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend --reload-dir AI",
+    "dev": "node scripts/dev_all.mjs",
+    "backend": "python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend --reload-dir AI --timeout-graceful-shutdown 3",
     "build": "npm --prefix frontend run build",
     "lint": "npm --prefix frontend run lint",
     "test": "python scripts/run_all_tests.py",

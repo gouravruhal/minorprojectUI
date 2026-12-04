@@ -7,7 +7,10 @@ import os, json
 from typing import Optional
 import numpy as np
 from fastapi import APIRouter, UploadFile, File, Form, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
+
+from backend.app.core.config import MAX_FILE_SIZE_BYTES
 
 from backend.app.services.forensic_stream_service import forensic_stream_service
 from AI.preprocessing.audio_normalizer import decode_audio_bytes
@@ -64,6 +67,8 @@ async def analyze_audio_endpoint(
     model_mode: str = Form("acoustic_only")
 ):
     contents = await file.read()
+    if len(contents) > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds maximum allowed size of 60MB.")
     if len(contents) < 512:
         raise HTTPException(status_code=400, detail="Audio file empty or corrupted.")
 
@@ -81,8 +86,11 @@ async def analyze_audio_endpoint(
     }
 
     try:
-        return forensic_stream_service.analyze_full_call(
-            contents=contents, filename=file.filename, context=context
+        return await run_in_threadpool(
+            forensic_stream_service.analyze_full_call,
+            contents=contents,
+            filename=file.filename,
+            context=context,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Inference failure: {str(e)}")
@@ -99,13 +107,15 @@ async def live_call_websocket(websocket: WebSocket, call_id: str):
             if "bytes" in msg and msg["bytes"]:
                 raw_bytes = msg["bytes"]
                 try:
-                    samples, sr = decode_audio_bytes(raw_bytes)
+                    samples, sr = await run_in_threadpool(decode_audio_bytes, raw_bytes)
                 except Exception:
                     int_samples = np.frombuffer(raw_bytes, dtype=np.int16)
                     samples = int_samples.astype(np.float32) / 32768.0
                     sr = 16000
 
-                frame = forensic_stream_service.process_stream_chunk(call_id, samples, sr=sr)
+                frame = await run_in_threadpool(
+                    forensic_stream_service.process_stream_chunk, call_id, samples, sr
+                )
                 if frame is not None:
                     await websocket.send_json(frame)
                     ctx_risk = float(frame.get("context_detection_risk") or 0.0)

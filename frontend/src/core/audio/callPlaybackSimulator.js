@@ -61,7 +61,7 @@ export class CallPlaybackSimulator {
     this.sourceNode.buffer = decoded;
     this.sourceNode.connect(this.gainNode);
 
-    const chunkSec = 2.0;
+    const chunkSec = 5.0;
     const chunkSamples = Math.round(sr * chunkSec);
     let sampleOffset = 0;
     let chunkIndex = 0;
@@ -69,7 +69,7 @@ export class CallPlaybackSimulator {
 
     this.sourceNode.start(0);
 
-    const tickIntervalMs = 1500;
+    const tickIntervalMs = 4500;
     this.timerId = setInterval(() => {
       if (!this.isPlaying || sampleOffset >= channelData.length) {
         this.stopSimulation();
@@ -99,7 +99,7 @@ export class CallPlaybackSimulator {
       chunkIndex += 1;
       const currentSec = Math.min(duration, Math.round((sampleOffset / sr) * 10) / 10);
       this.onProgress?.(currentSec, Math.round(duration * 10) / 10);
-      sampleOffset += Math.round(sr * 1.5); // 1.5s sliding hop
+      sampleOffset += Math.round(sr * 4.5); // 4.5s sliding hop across 5s sentence windows
     }, tickIntervalMs);
 
     return { durationSec: Math.round(duration * 10) / 10 };

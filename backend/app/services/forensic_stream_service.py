@@ -67,17 +67,17 @@ class ForensicStreamService:
     def analyze_full_call(self, contents: bytes, filename: Optional[str] = None, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         t_start = time.perf_counter()
         raw_samples, sr = decode_audio_bytes(contents, filename=filename)
-        sanitized = self.preprocessor.sanitize(raw_samples, orig_sr=sr)
         duration_sec = round(len(raw_samples) / float(sr), 2) if sr > 0 else 1.0
-
         mode = str((context or {}).get("model_mode", "acoustic_only")).lower()
+        is_ctx_only = mode in ("context", "llm", "context_llm_only")
+        sanitized = raw_samples if is_ctx_only else self.preprocessor.sanitize(raw_samples, orig_sr=sr)
         speech_intent = evaluate_speech_intent(
-            sanitized, sr=16000, filename=filename,
+            sanitized, sr=sr if is_ctx_only else 16000, filename=filename,
             claimed_vip=(context or {}).get("claimed_vip"), context=context
         )
 
         # Strict isolation: if context_llm_only selected, skip Voice Deepfake CNN & DSP scoring
-        if mode in ("context", "llm", "context_llm_only"):
+        if is_ctx_only:
             c_score = float(speech_intent.get("semantic_threat_score", 0.0))
             verdict = speech_intent.get("context_verdict", "SAFE")
             tier = "CRITICAL" if verdict == "ALERT" else ("WARN" if verdict == "SUSPICIOUS" else "SAFE")
@@ -131,7 +131,10 @@ class ForensicStreamService:
             "vip_verification": vip_res, "available_vips": get_enrolled_vip_catalog()
         }
         agg = aggregate_segments(segments, speaker_summary, context=context)
-        ext = build_forensic_report_extensions(sanitized, duration_sec, agg, infer_fn=lambda c: self._infer_window(c)[0], speech_intent=speech_intent)
+        ext = build_forensic_report_extensions(
+            sanitized, duration_sec, agg, infer_fn=lambda c: self._infer_window(c)[0],
+            speech_intent=speech_intent, precomputed_segments=segments
+        )
         return build_and_save_report(
             f"ANL-{uuid.uuid4().hex[:10].upper()}", filename or "call_audio.wav", duration_sec,
             round((time.perf_counter() - t_start) * 1000.0, 2), agg, segments, speaker_summary, ext, context, speech_intent
@@ -143,12 +146,14 @@ class ForensicStreamService:
         if sr != 16000 and sr > 0:
             mono_16k = self.preprocessor.resample_polyphase(mono_16k, sr)
         session["pcm_buffer"] = np.concatenate([session["pcm_buffer"], mono_16k])
-        if len(session["pcm_buffer"]) < 32000:
+        mode = str(session["context"].get("model_mode", "acoustic_only")).lower()
+        min_samples = 72000 if is_context_mode_enabled(session["context"]) else 32000  # 4.5s sentence for context, 2s fast acoustic
+        if len(session["pcm_buffer"]) < min_samples:
             return None
 
         t0 = time.perf_counter()
-        analysis_window = session["pcm_buffer"][-64000:]
-        mode = str(session["context"].get("model_mode", "acoustic_only")).lower()
+        win_cap = 96000 if min_samples >= 72000 else 64000
+        analysis_window = session["pcm_buffer"][-win_cap:]
         speech_intent = evaluate_speech_intent(
             analysis_window, sr=16000, context=session["context"], transcript_history=session["transcript_history"]
         )
@@ -159,9 +164,9 @@ class ForensicStreamService:
             tier = "CRITICAL" if v == "ALERT" else ("WARN" if v == "SUSPICIOUS" else "SAFE")
             action = "FREEZE_TRANSACTION" if tier == "CRITICAL" else ("REQUEST_CALLBACK" if tier == "WARN" else "CONTINUE_MONITORING")
             session["frame_count"] += 1
-            session["pcm_buffer"] = session["pcm_buffer"][-32000:]
+            session["pcm_buffer"] = session["pcm_buffer"][-16000:]
             return {
-                "call_id": call_id, "frame_index": session["frame_count"], "timestamp_sec": round(session["frame_count"] * 1.5, 2),
+                "call_id": call_id, "frame_index": session["frame_count"], "timestamp_sec": round(session["frame_count"] * 4.5, 2),
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1), "threat_tier": tier,
                 "risk_score": c_score, "voice_detection_risk": None, "context_detection_risk": c_score,
                 "analysis_mode": "context_llm_only", "action": action, "voice_swap": False,
@@ -180,9 +185,9 @@ class ForensicStreamService:
             speaker_metrics=spk_metrics, context=session["context"], speech_analysis=speech_intent
         )
         session["frame_count"] += 1
-        session["pcm_buffer"] = session["pcm_buffer"][-48000:]
+        session["pcm_buffer"] = session["pcm_buffer"][-16000 if min_samples >= 72000 else -48000:]
         return {
-            "call_id": call_id, "frame_index": session["frame_count"], "timestamp_sec": round(session["frame_count"] * 1.5, 2),
+            "call_id": call_id, "frame_index": session["frame_count"], "timestamp_sec": round(session["frame_count"] * (4.5 if min_samples >= 72000 else 1.5), 2),
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1), "threat_tier": r_res["threat_tier"],
             "risk_score": r_res["risk_score"], "voice_detection_risk": r_res["voice_detection_risk"],
             "context_detection_risk": r_res["context_detection_risk"], "analysis_mode": r_res["analysis_mode"],

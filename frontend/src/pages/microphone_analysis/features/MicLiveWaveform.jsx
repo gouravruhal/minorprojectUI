@@ -56,7 +56,7 @@ export function MicLiveWaveform({ isStreaming, audioLevel = 0, currentChunk = 0 
             Level: {audioLevel}%
           </span>
           <span className={`badge ${isStreaming ? 'badge-safe' : 'badge-neutral'}`}>
-            {isStreaming ? '2.0s Inference Cycle' : 'Standby'}
+            {isStreaming ? '5.0s Sentence Window' : 'Standby'}
           </span>
         </div>
       </div>

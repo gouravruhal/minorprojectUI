@@ -74,13 +74,24 @@ export async function verifyMfaChallenge(challengeId, code = '123456') {
   } catch (err) { return { status: 'ERROR', error: err.message }; }
 }
 
+async function buildApiError(res, fallbackLabel) {
+  let detail = `${fallbackLabel}: ${res.status}`;
+  try {
+    const data = await res.json();
+    if (data?.detail) detail = data.detail;
+  } catch { /* ignore non-JSON error body */ }
+  const err = new Error(detail);
+  err.status = res.status;
+  return err;
+}
+
 export async function uploadRecording(file, consent = true, sessionId = null) {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('consent', consent ? 'true' : 'false');
   if (sessionId) formData.append('session_id', sessionId);
   const res = await fetch(`${API_BASE}/voice/upload`, { method: 'POST', body: formData });
-  if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+  if (!res.ok) throw await buildApiError(res, 'Upload failed');
   return await res.json();
 }
 
@@ -98,7 +109,7 @@ export async function analyzeAudioEnterprise(file, context = {}) {
   if (context.callerId || context.caller_id) formData.append('caller_id', context.callerId || context.caller_id);
 
   const res = await fetch(`${API_BASE}/v1/analyze-audio`, { method: 'POST', body: formData });
-  if (!res.ok) throw new Error(`Enterprise analysis failed: ${res.status}`);
+  if (!res.ok) throw await buildApiError(res, 'Enterprise analysis failed');
   return await res.json();
 }
 

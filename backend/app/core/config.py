@@ -10,8 +10,8 @@ TEMP_UPLOAD_DIR = os.getenv("VOICESHIELD_TEMP_DIR", os.path.join(BASE_DIR, "temp
 BACKEND_HOST = os.getenv("VOICESHIELD_HOST", "0.0.0.0")
 BACKEND_PORT = int(os.getenv("VOICESHIELD_PORT", "8000"))
 
-MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB
-SUPPORTED_EXTENSIONS = {".wav", ".mp3", ".webm", ".ogg", ".flac", ".m4a"}
+MAX_FILE_SIZE_BYTES = 60 * 1024 * 1024  # 60 MB
+SUPPORTED_EXTENSIONS = {".wav", ".mp3", ".webm", ".ogg", ".flac", ".m4a", ".mp4", ".mov", ".mkv", ".avi"}
 
 CORS_ORIGINS = [
     "http://localhost:5173",

@@ -13,7 +13,8 @@ def build_timeline_5s_intervals(
     sanitized: np.ndarray,
     duration_sec: float,
     overall_prob: float,
-    infer_fn: Callable[[np.ndarray], float]
+    infer_fn: Callable[[np.ndarray], float],
+    precomputed_segments: Optional[List[Dict[str, Any]]] = None
 ) -> List[Dict[str, Any]]:
     """Slices recording into 5.0s sequential windows with acoustic metrics."""
     timeline_5s = []
@@ -31,11 +32,18 @@ def build_timeline_5s_intervals(
             break
 
         f_vec = extract_feature_vector(chunk, 16000)
-        try:
-            p_spoof = infer_fn(chunk)
-            score = round(p_spoof * 100.0, 1)
-        except Exception:
-            score = round(overall_prob, 1)
+        matched = [
+            float(seg["spoof_prob"]) for seg in (precomputed_segments or [])
+            if seg.get("end_sec", 0) > s_sec and seg.get("start_sec", 9999) < e_sec
+        ]
+        if matched:
+            score = round(max(matched) * 0.6 + (sum(matched) / len(matched)) * 0.4, 1)
+        else:
+            try:
+                p_spoof = infer_fn(chunk)
+                score = round(p_spoof * 100.0, 1)
+            except Exception:
+                score = round(overall_prob, 1)
 
         is_synth = score >= 50.0
         t_start_fmt = f"{int(s_sec // 60):02d}:{int(s_sec % 60):02d}"
@@ -67,14 +75,15 @@ def build_forensic_report_extensions(
     duration_sec: float,
     agg: Dict[str, Any],
     infer_fn: Callable[[np.ndarray], float],
-    speech_intent: Optional[Dict[str, Any]] = None
+    speech_intent: Optional[Dict[str, Any]] = None,
+    precomputed_segments: Optional[List[Dict[str, Any]]] = None
 ) -> Dict[str, Any]:
     """Builds timeline_5s_intervals, comparison_metrics, and llm_risk_explanation."""
     full_vec = extract_feature_vector(sanitized, 16000)
     overall_prob = agg.get("overall_spoof_prob", 25.0)
     is_synth = bool(agg.get("final_risk_score", 25.0) >= 50.0)
 
-    timeline_5s = build_timeline_5s_intervals(sanitized, duration_sec, overall_prob, infer_fn)
+    timeline_5s = build_timeline_5s_intervals(sanitized, duration_sec, overall_prob, infer_fn, precomputed_segments)
 
     metrics_dict = {
         "duration_seconds": duration_sec,

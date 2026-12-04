@@ -4,10 +4,13 @@ Uses chunked ASR for full 20-30s video/audio transcripts, a 3-model ensemble
 (LR + LinearSVC + Neural MLP), and Hugging Face Inference LLM to classify speech:
 SAFE (0-39%) | SUSPICIOUS - Money/Manipulation (40-69%) | ALERT - Criminal/Fraud (70-100%).
 """
-import os, re
+import os, re, time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Any, List, Optional
 import numpy as np
 from huggingface_hub import InferenceClient
+
+_HF_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="vs_hf")
 
 from AI.configs.inference_config import HF_DEFAULT_LLM_MODEL, HF_API_TOKEN
 from AI.inference.bilingual_asr import bilingual_asr
@@ -31,8 +34,9 @@ class AudioLanguageLLM:
         self.classifier = TrainedContextClassifier()
         ckpt = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "checkpoints", "context_classifier_trained.joblib")
         self.classifier.load(ckpt)
+        self._hf_cooldown_until = 0.0
 
-    def _scan_phrases(self, text: str) -> Dict[str, Any]:
+    def _scan_phrases(self, text: str, precomputed_probs: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
         lowered = (text or "").lower()
         found, seen = [], set()
         has_criminal, has_suspicious = False, False
@@ -54,7 +58,7 @@ class AudioLanguageLLM:
                     found.append({"phrase": phr, "category": p["category"], "severity": "SUSPICIOUS", "description": "Money solicitation or psychological manipulation cue"})
 
         if self.classifier.is_trained:
-            for tok, weight, cls_id in self.classifier.explain_tokens(text, top_k=4):
+            for tok, weight, cls_id in self.classifier.explain_tokens(text, top_k=4, precomputed_probs=precomputed_probs):
                 if not any(tok in s or s in tok for s in seen):
                     seen.add(tok)
                     found.append({
@@ -70,8 +74,8 @@ class AudioLanguageLLM:
         if not clean:
             return {"verdict": "SAFE", "score": 0.0, "phrases": [], "probs": {"p_safe": 1.0, "p_suspicious": 0.0, "p_alert": 0.0}}
 
-        scan = self._scan_phrases(clean)
         probs = self.classifier.predict_probs(clean) if self.classifier.is_trained else {"p_safe": 0.9, "p_suspicious": 0.05, "p_alert": 0.05, "pred_class": 0}
+        scan = self._scan_phrases(clean, precomputed_probs=probs)
         p_safe, p_susp, p_alert, pred_cls = probs["p_safe"], probs["p_suspicious"], probs["p_alert"], probs["pred_class"]
 
         if scan["has_criminal"] or pred_cls == 2 or p_alert >= 0.45:
@@ -87,18 +91,21 @@ class AudioLanguageLLM:
         return {"verdict": verdict, "score": score, "phrases": scan["phrases"], "probs": probs}
 
     def _hf_llm_audit(self, transcript: str, verdict: str, score: float, phrases: List[Dict[str, Any]]) -> Optional[str]:
-        if not HF_API_TOKEN or not transcript:
+        if not HF_API_TOKEN or not transcript or time.monotonic() < self._hf_cooldown_until:
             return None
         try:
-            client = InferenceClient(token=HF_API_TOKEN)
+            client = InferenceClient(token=HF_API_TOKEN, timeout=3.0)
             prompt = (
                 f"Analyze this call transcript as a fraud & safety expert.\n"
                 f"Transcript: \"{transcript[:500]}\"\nDetected Tier: {verdict} ({score}% risk).\n"
                 f"In 2 simple sentences explain why this speech is SAFE, SUSPICIOUS (asking money/manipulation), or ALERT (criminal/fraud)."
             )
-            out = client.text_generation(prompt=prompt, model=HF_DEFAULT_LLM_MODEL, max_new_tokens=110, temperature=0.2)
-            return out.strip()
+            fut = _HF_EXECUTOR.submit(
+                client.text_generation, prompt=prompt, model=HF_DEFAULT_LLM_MODEL, max_new_tokens=110, temperature=0.2
+            )
+            return str(fut.result(timeout=3.5)).strip()
         except Exception:
+            self._hf_cooldown_until = time.monotonic() + 20.0
             return None
 
     def analyze_text(

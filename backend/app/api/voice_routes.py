@@ -5,6 +5,7 @@ Zero-disk RAM processing and dynamic multi-factor risk calibration.
 import json
 import numpy as np
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 
 from backend.app.schemas.voice_schemas import CreateSessionRequest, SessionResponse, AnalysisResponse
 from backend.app.services.session_service import session_service
@@ -48,12 +49,14 @@ async def upload_audio_recording(
 
     contents = await file.read()
     if len(contents) > MAX_FILE_SIZE_BYTES:
-        raise HTTPException(status_code=413, detail="File exceeds maximum allowed size of 25MB.")
+        raise HTTPException(status_code=413, detail="File exceeds maximum allowed size of 60MB.")
     if len(contents) < 512:
         raise HTTPException(status_code=400, detail="Audio file is empty or corrupted.")
 
     try:
-        report = analyze_audio_file(contents=contents, filename=file.filename, session_id=session_id)
+        report = await run_in_threadpool(
+            analyze_audio_file, contents=contents, filename=file.filename, session_id=session_id
+        )
         return report
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to process audio file: {str(e)}")
@@ -132,13 +135,15 @@ async def voice_analysis_websocket(websocket: WebSocket, session_id: str):
             if "bytes" in message and message["bytes"]:
                 raw_bytes = message["bytes"]
                 try:
-                    samples, sr = decode_audio_bytes(raw_bytes)
+                    samples, sr = await run_in_threadpool(decode_audio_bytes, raw_bytes)
                 except Exception:
                     int_samples = np.frombuffer(raw_bytes, dtype=np.int16)
                     samples = int_samples.astype(np.float32) / 32768.0
                     sr = 16000
 
-                result = analyze_streaming_chunk(samples, sr=sr, session_id=session_id)
+                result = await run_in_threadpool(
+                    analyze_streaming_chunk, samples, sr=sr, session_id=session_id
+                )
                 await websocket.send_json(result)
 
             elif "text" in message and message["text"]:

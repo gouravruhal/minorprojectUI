@@ -40,7 +40,7 @@ def generate_risk_explanation(analysis_result: Dict[str, Any]) -> Dict[str, Any]
             f"Provide a concise forensic risk summary and actionable security recommendation."
         )
         try:
-            client = InferenceClient(token=HF_API_TOKEN)
+            client = InferenceClient(token=HF_API_TOKEN, timeout=4.0)
             response = client.text_generation(
                 prompt=prompt, model=HF_DEFAULT_LLM_MODEL, max_new_tokens=220, temperature=0.2
             )

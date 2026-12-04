@@ -46,6 +46,14 @@ function encodeWavBlob(samples, sampleRate = 16000) {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+function downsampleTo16k(samples, origSr) {
+  if (!origSr || origSr <= 16000) return samples instanceof Float32Array ? samples : new Float32Array(samples);
+  const ratio = origSr / 16000;
+  const out = new Float32Array(Math.round(samples.length / ratio));
+  for (let i = 0; i < out.length; i++) out[i] = samples[Math.min(samples.length - 1, Math.floor(i * ratio))] || 0;
+  return out;
+}
+
 export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextPayload) {
   stopMicStream();
   pcmBuffer = [];
@@ -53,6 +61,7 @@ export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextP
   allSessionSamples = [];
   chunkCounter = 0;
   isRecording = true;
+  let isSending = false;
 
   try {
     activeStream = await navigator.mediaDevices.getUserMedia({
@@ -65,7 +74,8 @@ export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextP
     const source = audioContext.createMediaStreamSource(activeStream);
 
     scriptNode = audioContext.createScriptProcessor(4096, 1, 1);
-    const targetChunkSamples = Math.round(sampleRate * 2.0);
+    const targetChunkSamples = Math.round(sampleRate * 5.0);
+    const overlapSamples = Math.round(sampleRate * 0.6);
 
     scriptNode.onaudioprocess = async (e) => {
       if (!isRecording) return;
@@ -80,19 +90,20 @@ export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextP
       const rms = Math.sqrt(sum / input.length);
       onAudioLevel?.(Math.min(100, Math.round(rms * 250)));
 
-      if (pcmBuffer.length >= targetChunkSamples) {
+      if (pcmBuffer.length >= targetChunkSamples && !isSending) {
+        isSending = true;
         const fresh = pcmBuffer.splice(0, targetChunkSamples);
-        const window4s = prevSliceSamples.length > 0 ? prevSliceSamples.concat(fresh) : fresh;
-        prevSliceSamples = fresh;
-        const slice = new Float32Array(window4s);
+        const sentenceWindow = prevSliceSamples.length > 0 ? prevSliceSamples.concat(fresh) : fresh;
+        prevSliceSamples = fresh.slice(-overlapSamples);
+        const slice16k = downsampleTo16k(sentenceWindow, sampleRate);
         chunkCounter += 1;
         const currentCount = chunkCounter;
-        const wavBlob = encodeWavBlob(slice, sampleRate);
+        const wavBlob = encodeWavBlob(slice16k, 16000);
         const ctx = getContextPayload ? getContextPayload() : {};
 
         try {
           const formData = new FormData();
-          formData.append('file', wavBlob, `mic_stream_t${currentCount * 2}s.wav`);
+          formData.append('file', wavBlob, `mic_stream_t${currentCount * 5}s.wav`);
           formData.append('caller_id', ctx.callerId || 'LAPTOP_MIC_LIVE');
           formData.append('route_type', ctx.routeType || 'cellular');
           formData.append('transaction_amount', String(ctx.transactionAmount || 0));
@@ -105,7 +116,7 @@ export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextP
             const data = await res.json();
             onChunkEvaluated?.({
               chunkId: currentCount,
-              timestampSec: currentCount * 2.0,
+              timestampSec: currentCount * 5.0,
               timeLabel: new Date().toLocaleTimeString(),
               riskScore: Number(data.final_risk_score ?? data.risk_score ?? 10.0),
               threatTier: data.final_threat_tier ?? data.threat_tier ?? 'SAFE',
@@ -125,6 +136,8 @@ export async function startMicStream(onChunkEvaluated, onAudioLevel, getContextP
           }
         } catch (err) {
           console.warn('[MicChunkRecorder] Backend inference error:', err);
+        } finally {
+          isSending = false;
         }
       }
     };

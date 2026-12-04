@@ -26,6 +26,7 @@ class TrainedContextClassifier:
         self.pipeline = self._build_pipeline()
         self.is_trained = False
         self.classes_ = [0, 1, 2]
+        self._feature_names = None
 
     def _build_pipeline(self) -> Pipeline:
         features = FeatureUnion([
@@ -64,6 +65,7 @@ class TrainedContextClassifier:
         processed = [self.preprocess_text(t) for t in texts]
         self.pipeline.fit(processed, labels)
         self.is_trained = True
+        self._feature_names = None
         return self
 
     def predict_probs(self, text: str) -> Dict[str, float]:
@@ -88,7 +90,9 @@ class TrainedContextClassifier:
         p = self.predict_probs(text)
         return float(np.clip(p["p_suspicious"] + p["p_alert"], 0.0, 1.0))
 
-    def explain_tokens(self, text: str, top_k: int = 5) -> List[Tuple[str, float, int]]:
+    def explain_tokens(
+        self, text: str, top_k: int = 5, precomputed_probs: Dict[str, float] = None
+    ) -> List[Tuple[str, float, int]]:
         """Extracts top contributing English/Hindi tokens for SUSPICIOUS (1) or ALERT (2)."""
         cleaned = self.preprocess_text(text)
         if not cleaned or not self.is_trained:
@@ -101,8 +105,10 @@ class TrainedContextClassifier:
 
         X = vec_union.transform([cleaned])
         coefs = lr_est.coef_
-        names = vec_union.get_feature_names_out()
-        p_dict = self.predict_probs(cleaned)
+        if self._feature_names is None:
+            self._feature_names = vec_union.get_feature_names_out()
+        names = self._feature_names
+        p_dict = precomputed_probs if precomputed_probs is not None else self.predict_probs(cleaned)
         target_cls = 2 if p_dict["p_alert"] >= p_dict["p_suspicious"] else 1
         row_coef = coefs[target_cls] if coefs.shape[0] > target_cls else coefs[0]
 
@@ -134,4 +140,8 @@ class TrainedContextClassifier:
         data = joblib.load(path)
         self.pipeline = data["pipeline"]
         self.is_trained = bool(data.get("is_trained", True))
+        try:
+            self._feature_names = self.pipeline.named_steps["features"].get_feature_names_out()
+        except Exception:
+            self._feature_names = None
         return True

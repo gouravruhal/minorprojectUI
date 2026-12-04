@@ -52,7 +52,7 @@ if not exist "frontend\node_modules" (
 echo.
 echo =======================================================================
 echo [*] Starting FastAPI Backend on http://127.0.0.1:8000 ...
-start "VoiceShield Backend (FastAPI)" cmd /k "python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload"
+start "VoiceShield Backend (FastAPI)" cmd /k "python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend --reload-dir AI --timeout-graceful-shutdown 3"
 
 echo [*] Starting Vite React Frontend on http://localhost:5173 ...
 start "VoiceShield Frontend (Vite/React)" cmd /k "cd frontend && npm run dev"

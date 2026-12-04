@@ -35,8 +35,8 @@ class VoiceDeepfakeDetector:
             except Exception:
                 pass
 
-    def analyze_bytes(self, audio_bytes: bytes) -> Dict[str, Any]:
-        samples, sr = decode_audio_bytes(audio_bytes)
+    def analyze_bytes(self, audio_bytes: bytes, filename: Optional[str] = None) -> Dict[str, Any]:
+        samples, sr = decode_audio_bytes(audio_bytes, filename=filename)
         return self.analyze_waveform(samples, sr)
 
     def analyze_waveform(self, samples: np.ndarray, sr: int = TARGET_SAMPLE_RATE) -> Dict[str, Any]:

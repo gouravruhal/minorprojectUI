@@ -22,7 +22,7 @@ def analyze_audio_file(
     records results in the database, and returns the structured report.
     """
     analysis_id = f"ANL-{uuid.uuid4().hex[:10].upper()}"
-    report = detector.analyze_bytes(contents)
+    report = detector.analyze_bytes(contents, filename=filename)
 
     record = {
         "analysis_id": analysis_id,
