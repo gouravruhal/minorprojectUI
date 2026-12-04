@@ -11,7 +11,8 @@ import numpy as np
 import soundfile as sf
 import speech_recognition as sr
 
-_ASR_EXECUTOR = ThreadPoolExecutor(max_workers=6, thread_name_prefix="vs_asr")
+_CHUNK_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="vs_chunk")
+_ASR_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="vs_asr")
 ASR_WALL_TIMEOUT_SEC = 3.5
 ASR_OFFLINE_COOLDOWN_SEC = 20.0
 
@@ -123,7 +124,7 @@ class BilingualChunkedASR:
         first_txt = self.transcribe_chunk(windows[0][2], classifier=classifier)
         texts = [first_txt]
         if len(windows) > 1 and time.monotonic() >= self._google_cooldown_until:
-            futs = [_ASR_EXECUTOR.submit(self.transcribe_chunk, w[2], classifier) for w in windows[1:]]
+            futs = [_CHUNK_EXECUTOR.submit(self.transcribe_chunk, w[2], classifier) for w in windows[1:]]
             for f in futs:
                 try:
                     texts.append(f.result(timeout=ASR_WALL_TIMEOUT_SEC + 2.0))
